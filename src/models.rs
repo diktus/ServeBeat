@@ -1,0 +1,165 @@
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+
+/// Heartbeat status codes:
+/// 0 = DOWN, 1 = UP, 2 = PENDING, 3 = MAINTENANCE
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(i32)]
+pub enum HeartbeatStatus {
+    Down = 0,
+    Up = 1,
+    Pending = 2,
+    Maintenance = 3,
+}
+
+impl HeartbeatStatus {
+    pub fn from_i32(v: i32) -> Self {
+        match v {
+            1 => Self::Up,
+            2 => Self::Pending,
+            3 => Self::Maintenance,
+            _ => Self::Down,
+        }
+    }
+
+    pub fn as_i32(self) -> i32 {
+        self as i32
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Down => "DOWN",
+            Self::Up => "UP",
+            Self::Pending => "PENDING",
+            Self::Maintenance => "MAINTENANCE",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Monitor {
+    pub id: i64,
+    pub name: String,
+    pub active: bool,
+    pub monitor_type: String,
+    pub url: Option<String>,
+    pub hostname: Option<String>,
+    pub port: Option<i64>,
+    pub method: String,
+    pub keyword: Option<String>,
+    pub interval_secs: i64,
+    pub retry_interval_secs: i64,
+    pub max_retries: i64,
+    pub timeout_secs: i64,
+    pub ignore_tls: bool,
+    pub upside_down: bool,
+    pub accepted_statuscodes: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateMonitorRequest {
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub active: bool,
+    #[serde(default = "default_monitor_type")]
+    pub monitor_type: String,
+    pub url: Option<String>,
+    pub hostname: Option<String>,
+    pub port: Option<i64>,
+    #[serde(default = "default_method")]
+    pub method: String,
+    pub keyword: Option<String>,
+    #[serde(default = "default_interval")]
+    pub interval_secs: i64,
+    #[serde(default = "default_retry_interval")]
+    pub retry_interval_secs: i64,
+    #[serde(default)]
+    pub max_retries: i64,
+    #[serde(default = "default_timeout")]
+    pub timeout_secs: i64,
+    #[serde(default)]
+    pub ignore_tls: bool,
+    #[serde(default)]
+    pub upside_down: bool,
+    #[serde(default = "default_statuscodes")]
+    pub accepted_statuscodes: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_monitor_type() -> String {
+    "http".to_string()
+}
+fn default_method() -> String {
+    "GET".to_string()
+}
+fn default_interval() -> i64 {
+    60
+}
+fn default_retry_interval() -> i64 {
+    20
+}
+fn default_timeout() -> i64 {
+    10
+}
+fn default_statuscodes() -> String {
+    "200-299".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Heartbeat {
+    pub id: i64,
+    pub monitor_id: i64,
+    pub status: i32,
+    pub important: bool,
+    pub msg: String,
+    pub ping_ms: Option<i64>,
+    pub duration_secs: i64,
+    pub down_count: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UptimeStats {
+    pub monitor_id: i64,
+    pub uptime_24h: f64,
+    pub uptime_30d: f64,
+    pub avg_ping_ms: Option<f64>,
+    pub last_status: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Notification {
+    pub id: i64,
+    pub name: String,
+    pub provider_type: String,
+    pub config_json: String,
+    pub active: bool,
+    pub is_default: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateNotificationRequest {
+    pub name: String,
+    #[serde(default = "default_provider_type")]
+    pub provider_type: String,
+    pub config: serde_json::Value,
+    #[serde(default = "default_true")]
+    pub active: bool,
+    #[serde(default = "default_true")]
+    pub is_default: bool,
+}
+
+fn default_provider_type() -> String {
+    "webhook".to_string()
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "event", content = "data")]
+pub enum LiveEvent {
+    #[serde(rename = "heartbeat")]
+    Heartbeat(Heartbeat),
+}
