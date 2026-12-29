@@ -149,8 +149,9 @@ WantedBy=multi-user.target
 EOF
 
   $SUDO systemctl daemon-reload
-  $SUDO systemctl enable --now servebeat.service
-  info "ServeBeat service started!"
+  $SUDO systemctl enable servebeat.service
+  $SUDO systemctl restart servebeat.service
+  info "ServeBeat service started/restarted!"
   info "Check status: sudo systemctl status servebeat"
   info "Config file : ${CONFIG_DIR}/servebeat.env"
 else
