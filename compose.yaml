@@ -1,0 +1,17 @@
+services:
+  servebeat:
+    build: .
+    container_name: servebeat
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=3001
+      - DATABASE_URL=sqlite:/data/servebeat.db?mode=rwc
+      - RETENTION_DAYS=180
+    volumes:
+      - servebeat-data:/data
+
+volumes:
+  servebeat-data:
