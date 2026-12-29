@@ -47,6 +47,9 @@ pub struct Monitor {
     pub port: Option<i64>,
     pub method: String,
     pub keyword: Option<String>,
+    pub dns_record_type: String,
+    pub dns_server: Option<String>,
+    pub expected_value: Option<String>,
     pub interval_secs: i64,
     pub retry_interval_secs: i64,
     pub max_retries: i64,
@@ -70,6 +73,10 @@ pub struct CreateMonitorRequest {
     #[serde(default = "default_method")]
     pub method: String,
     pub keyword: Option<String>,
+    #[serde(default = "default_dns_record_type")]
+    pub dns_record_type: String,
+    pub dns_server: Option<String>,
+    pub expected_value: Option<String>,
     #[serde(default = "default_interval")]
     pub interval_secs: i64,
     #[serde(default = "default_retry_interval")]
@@ -94,6 +101,9 @@ fn default_monitor_type() -> String {
 }
 fn default_method() -> String {
     "GET".to_string()
+}
+fn default_dns_record_type() -> String {
+    "A".to_string()
 }
 fn default_interval() -> i64 {
     60
@@ -155,6 +165,48 @@ pub struct CreateNotificationRequest {
 
 fn default_provider_type() -> String {
     "webhook".to_string()
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct User {
+    pub id: i64,
+    pub uuid: String,
+    pub username: String,
+    pub password_hash: String,
+    pub totp_secret: Option<String>,
+    pub totp_enabled: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UserPublic {
+    pub id: i64,
+    pub username: String,
+    pub totp_enabled: bool,
+    pub passkeys_count: usize,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, FromRow)]
+#[allow(dead_code)]
+pub struct Session {
+    pub token: String,
+    pub user_id: i64,
+    pub mfa_verified: bool,
+    pub expires_at: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct PasskeyRecord {
+    pub id: i64,
+    pub user_id: i64,
+    pub credential_id: String,
+    pub name: String,
+    #[serde(skip_serializing)]
+    pub passkey_json: String,
+    pub created_at: String,
+    pub last_used_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

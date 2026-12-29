@@ -1,28 +1,52 @@
 # ServeBeat
 
-Lightweight, self-hosted uptime monitoring service written in Rust.
+Lightweight, single-binary self-hosted uptime monitoring service written in Rust.
 
 ## Features
 
-- **Monitors**: HTTP/HTTPS, Keyword matching, and TCP port checks (with custom intervals, retries, accepted status code ranges, TLS ignore, and upside-down mode)
-- **Live Updates**: Real-time heartbeat stream over WebSocket (`/ws`)
-- **Uptime & Latency Stats**: 24-hour and 30-day uptime percentage + average ping latency
-- **Notifications**: Extensible provider architecture with built-in JSON Webhook notifications
+- **Single Binary**: Embedded Dashboard UI, SQLite (WAL mode) with auto-migrations, and all checkers compiled into one standalone executable — no Docker or Node.js required.
+- **Checkers**:
+  - `http` / `keyword` — HTTP(S) status code ranges, custom methods, keyword matching, TLS ignore, upside-down mode
+  - `tcp` — TCP port connectivity
+  - `dns` — Async DNS lookups (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, custom DNS server, expected record check)
+  - `ping` — ICMP ping with RTT parsing
+  - `telnet` — Telnet connect with IAC negotiation handling and optional banner matching
+- **Authentication & MFA**:
+  - Argon2id password hashing + `HttpOnly` DB-backed sessions
+  - **TOTP MFA** (Google Authenticator / Authy / 1Password) with built-in QR code generation
+  - **Passkeys (WebAuthn / FIDO2)** for both passwordless sign-in and MFA second factor
+- **Real-Time Dashboard**: Live heartbeat updates over WebSocket (`/ws`), 24h/30d uptime stats, and heartbeat pill history
+- **Notifications**: Extensible provider architecture with built-in JSON Webhook alerts
 - **Prometheus Metrics**: Built-in `/metrics` endpoint (`monitor_status`, `monitor_response_time`)
-- **Storage**: Embedded SQLite (WAL mode) with automatic migrations and periodic retention cleanup
 
-## Quick Start
-
-### Local (Cargo)
+## Build & Run (Single Binary)
 
 ```bash
-PORT=3001 DATABASE_URL="sqlite:servebeat.db?mode=rwc" cargo run
+cargo build --release
+./target/release/servebeat
 ```
 
-### Docker Compose
+Then open **http://localhost:3001** in your browser to create the initial admin account.
 
-```bash
-docker compose up -d --build
+### Optional systemd Service
+
+```ini
+[Unit]
+Description=ServeBeat Uptime Monitor
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/servebeat
+WorkingDirectory=/var/lib/servebeat
+Environment=HOST=0.0.0.0
+Environment=PORT=3001
+Environment=DATABASE_URL=sqlite:/var/lib/servebeat/servebeat.db?mode=rwc
+Environment=WEBAUTHN_RP_ID=monitor.example.com
+Environment=WEBAUTHN_RP_ORIGIN=https://monitor.example.com
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
 ```
 
 ## Configuration
@@ -33,49 +57,27 @@ docker compose up -d --build
 | `PORT` | `3001` | HTTP server port |
 | `DATABASE_URL` | `sqlite:servebeat.db?mode=rwc` | SQLite database path |
 | `RETENTION_DAYS` | `180` | Days to retain heartbeat history |
+| `WEBAUTHN_RP_ID` | `localhost` | Relying Party ID (domain) for Passkeys |
+| `WEBAUTHN_RP_ORIGIN` | `http://localhost:<PORT>` | Full origin URL for Passkeys |
 | `RUST_LOG` | `servebeat=info,tower_http=info` | Tracing log filter |
 
 ## API Endpoints
 
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/health` | Server health check |
-| `GET` | `/metrics` | Prometheus exposition metrics |
-| `GET` | `/ws` | WebSocket stream for live heartbeat events |
-| `GET` | `/api/monitors` | List all monitors |
-| `POST` | `/api/monitors` | Create and start a monitor |
-| `GET` | `/api/monitors/{id}` | Get monitor details |
-| `DELETE` | `/api/monitors/{id}` | Stop and delete a monitor |
-| `POST` | `/api/monitors/{id}/pause` | Pause a monitor |
-| `POST` | `/api/monitors/{id}/resume` | Resume a monitor |
-| `GET` | `/api/monitors/{id}/heartbeats?limit=50` | List recent heartbeats |
-| `GET` | `/api/monitors/{id}/stats` | Get 24h/30d uptime and avg latency |
-| `GET` | `/api/notifications` | List notification channels |
-| `POST` | `/api/notifications` | Create a notification channel |
-| `DELETE` | `/api/notifications/{id}` | Delete a notification channel |
+### Auth & MFA
+- `GET /api/auth/status` — Check setup/auth/MFA state
+- `POST /api/auth/setup` — Create initial admin account
+- `POST /api/auth/login` / `POST /api/auth/logout`
+- `POST /api/auth/mfa/totp` — Verify TOTP code during login
+- `POST /api/auth/totp/setup` / `enable` / `disable` — Manage TOTP authenticator
+- `GET /api/auth/passkeys` / `DELETE /api/auth/passkeys/{id}` — Manage registered Passkeys
+- `POST /api/auth/passkey/register/start` & `finish` — Register a WebAuthn Passkey
+- `POST /api/auth/passkey/login/start` & `finish` — Passwordless or MFA Passkey authentication
 
-### Example: Create an HTTP Monitor
-
-```bash
-curl -X POST http://localhost:3001/api/monitors \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "Example Site",
-    "monitor_type": "http",
-    "url": "https://example.com",
-    "interval_secs": 60,
-    "max_retries": 2
-  }'
-```
-
-### Example: Create a Webhook Notification
-
-```bash
-curl -X POST http://localhost:3001/api/notifications \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "Alerts Webhook",
-    "provider_type": "webhook",
-    "config": { "url": "https://hooks.example.com/notify" }
-  }'
-```
+### Monitoring & Metrics
+- `GET /` — Embedded Dashboard UI
+- `GET /health` — Server health check
+- `GET /metrics` — Prometheus exposition metrics
+- `GET /ws` — Live heartbeat WebSocket stream (authenticated)
+- `GET/POST /api/monitors`, `GET/DELETE /api/monitors/{id}`, `POST /api/monitors/{id}/pause|resume`
+- `GET /api/monitors/{id}/heartbeats?limit=50`, `GET /api/monitors/{id}/stats`
+- `GET/POST /api/notifications`, `DELETE /api/notifications/{id}`

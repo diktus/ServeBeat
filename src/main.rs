@@ -1,4 +1,5 @@
 mod api;
+mod auth;
 mod checkers;
 mod config;
 mod db;
@@ -15,6 +16,7 @@ use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 use crate::api::AppState;
+use crate::auth::AuthService;
 use crate::config::Config;
 use crate::db::Database;
 use crate::models::LiveEvent;
@@ -34,10 +36,13 @@ async fn main() -> Result<()> {
         host = %cfg.host,
         port = cfg.port,
         database_url = %cfg.database_url,
+        rp_id = %cfg.rp_id,
+        rp_origin = %cfg.rp_origin,
         "Starting ServeBeat"
     );
 
     let db = Database::connect(&cfg.database_url).await?;
+    let auth = AuthService::new(&cfg.rp_id, &cfg.rp_origin)?;
     let (events_tx, _) = broadcast::channel::<LiveEvent>(512);
     let scheduler = Scheduler::new(db.clone(), events_tx.clone());
     scheduler.start_all().await;
@@ -66,12 +71,13 @@ async fn main() -> Result<()> {
         db,
         scheduler,
         events_tx,
+        auth,
     };
     let app = api::router(state);
 
     let addr: SocketAddr = format!("{}:{}", cfg.host, cfg.port).parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    info!("Listening on http://{addr}");
+    info!("ServeBeat listening on http://{addr}");
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

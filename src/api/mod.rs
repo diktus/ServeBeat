@@ -2,8 +2,8 @@ pub mod metrics;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::http::{header, StatusCode};
+use axum::response::{Html, IntoResponse};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
@@ -13,21 +13,60 @@ use tokio::sync::broadcast;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
+use crate::auth::{self, AuthService, AuthUser};
 use crate::db::Database;
 use crate::models::{CreateMonitorRequest, CreateNotificationRequest, LiveEvent};
 use crate::scheduler::Scheduler;
+
+const INDEX_HTML: &str = include_str!("../../web/index.html");
+const STYLE_CSS: &str = include_str!("../../web/style.css");
+const APP_JS: &str = include_str!("../../web/app.js");
 
 #[derive(Clone)]
 pub struct AppState {
     pub db: Database,
     pub scheduler: Scheduler,
     pub events_tx: broadcast::Sender<LiveEvent>,
+    pub auth: AuthService,
 }
 
 pub fn router(state: AppState) -> Router {
     Router::new()
+        // Embedded single-binary Dashboard UI
+        .route("/", get(serve_index))
+        .route("/assets/style.css", get(serve_css))
+        .route("/assets/app.js", get(serve_js))
+        // Health & Prometheus
         .route("/health", get(health))
         .route("/metrics", get(metrics::prometheus_metrics))
+        // Auth, MFA (TOTP) & Passkeys (WebAuthn)
+        .route("/api/auth/status", get(auth::auth_status))
+        .route("/api/auth/setup", post(auth::setup_admin))
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/mfa/totp", post(auth::verify_mfa_totp))
+        .route("/api/auth/logout", post(auth::logout))
+        .route("/api/auth/totp/setup", post(auth::totp_setup))
+        .route("/api/auth/totp/enable", post(auth::totp_enable))
+        .route("/api/auth/totp/disable", post(auth::totp_disable))
+        .route("/api/auth/passkeys", get(auth::list_passkeys))
+        .route("/api/auth/passkeys/{id}", delete(auth::delete_passkey))
+        .route(
+            "/api/auth/passkey/register/start",
+            post(auth::passkey_register_start),
+        )
+        .route(
+            "/api/auth/passkey/register/finish",
+            post(auth::passkey_register_finish),
+        )
+        .route(
+            "/api/auth/passkey/login/start",
+            post(auth::passkey_login_start),
+        )
+        .route(
+            "/api/auth/passkey/login/finish",
+            post(auth::passkey_login_finish),
+        )
+        // Protected Monitoring API & WebSocket
         .route("/ws", get(ws_handler))
         .route("/api/monitors", get(list_monitors).post(create_monitor))
         .route(
@@ -48,11 +87,34 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+async fn serve_index() -> Html<&'static str> {
+    Html(INDEX_HTML)
+}
+
+async fn serve_css() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        STYLE_CSS,
+    )
+}
+
+async fn serve_js() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/javascript; charset=utf-8")],
+        APP_JS,
+    )
+}
+
 async fn health() -> impl IntoResponse {
     Json(json!({ "status": "ok", "service": "servebeat" }))
 }
 
-async fn list_monitors(State(state): State<AppState>) -> impl IntoResponse {
+async fn list_monitors(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
     match state.db.list_monitors().await {
         Ok(monitors) => (StatusCode::OK, Json(json!(monitors))).into_response(),
         Err(err) => internal_err(err),
@@ -60,17 +122,23 @@ async fn list_monitors(State(state): State<AppState>) -> impl IntoResponse {
 }
 
 async fn get_monitor(
+    _auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
     match state.db.get_monitor(id).await {
         Ok(Some(monitor)) => (StatusCode::OK, Json(json!(monitor))).into_response(),
-        Ok(None) => (StatusCode::NOT_FOUND, Json(json!({ "error": "Monitor not found" }))).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Monitor not found" })),
+        )
+            .into_response(),
         Err(err) => internal_err(err),
     }
 }
 
 async fn create_monitor(
+    _auth: AuthUser,
     State(state): State<AppState>,
     Json(req): Json<CreateMonitorRequest>,
 ) -> impl IntoResponse {
@@ -94,6 +162,7 @@ async fn create_monitor(
 }
 
 async fn pause_monitor(
+    _auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
@@ -102,12 +171,17 @@ async fn pause_monitor(
             state.scheduler.stop_monitor(id).await;
             (StatusCode::OK, Json(json!(monitor))).into_response()
         }
-        Ok(None) => (StatusCode::NOT_FOUND, Json(json!({ "error": "Monitor not found" }))).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Monitor not found" })),
+        )
+            .into_response(),
         Err(err) => internal_err(err),
     }
 }
 
 async fn resume_monitor(
+    _auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
@@ -116,19 +190,28 @@ async fn resume_monitor(
             state.scheduler.start_monitor(monitor.clone()).await;
             (StatusCode::OK, Json(json!(monitor))).into_response()
         }
-        Ok(None) => (StatusCode::NOT_FOUND, Json(json!({ "error": "Monitor not found" }))).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Monitor not found" })),
+        )
+            .into_response(),
         Err(err) => internal_err(err),
     }
 }
 
 async fn delete_monitor(
+    _auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
     state.scheduler.stop_monitor(id).await;
     match state.db.delete_monitor(id).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => (StatusCode::NOT_FOUND, Json(json!({ "error": "Monitor not found" }))).into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Monitor not found" })),
+        )
+            .into_response(),
         Err(err) => internal_err(err),
     }
 }
@@ -144,6 +227,7 @@ fn default_limit() -> i64 {
 }
 
 async fn list_heartbeats(
+    _auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Query(q): Query<HeartbeatQuery>,
@@ -155,6 +239,7 @@ async fn list_heartbeats(
 }
 
 async fn monitor_stats(
+    _auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
@@ -164,7 +249,10 @@ async fn monitor_stats(
     }
 }
 
-async fn list_notifications(State(state): State<AppState>) -> impl IntoResponse {
+async fn list_notifications(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
     match state.db.list_notifications().await {
         Ok(list) => (StatusCode::OK, Json(json!(list))).into_response(),
         Err(err) => internal_err(err),
@@ -172,6 +260,7 @@ async fn list_notifications(State(state): State<AppState>) -> impl IntoResponse 
 }
 
 async fn create_notification(
+    _auth: AuthUser,
     State(state): State<AppState>,
     Json(req): Json<CreateNotificationRequest>,
 ) -> impl IntoResponse {
@@ -182,6 +271,7 @@ async fn create_notification(
 }
 
 async fn delete_notification(
+    _auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
@@ -197,6 +287,7 @@ async fn delete_notification(
 }
 
 async fn ws_handler(
+    _auth: AuthUser,
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
 ) -> impl IntoResponse {

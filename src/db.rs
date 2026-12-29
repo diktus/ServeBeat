@@ -3,7 +3,8 @@ use chrono::{Duration, Utc};
 use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
 
 use crate::models::{
-    CreateMonitorRequest, CreateNotificationRequest, Heartbeat, Monitor, Notification, UptimeStats,
+    CreateMonitorRequest, CreateNotificationRequest, Heartbeat, Monitor, Notification,
+    PasskeyRecord, Session, UptimeStats, User,
 };
 
 #[derive(Clone)]
@@ -30,6 +31,8 @@ impl Database {
         Ok(Self { pool })
     }
 
+    // ── Monitors ──────────────────────────────────────────────────────────
+
     pub async fn list_monitors(&self) -> Result<Vec<Monitor>> {
         let rows = sqlx::query_as::<_, Monitor>("SELECT * FROM monitor ORDER BY id ASC")
             .fetch_all(&self.pool)
@@ -50,9 +53,10 @@ impl Database {
             r#"
             INSERT INTO monitor (
                 name, active, monitor_type, url, hostname, port, method, keyword,
+                dns_record_type, dns_server, expected_value,
                 interval_secs, retry_interval_secs, max_retries, timeout_secs,
                 ignore_tls, upside_down, accepted_statuscodes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&req.name)
@@ -63,6 +67,9 @@ impl Database {
         .bind(req.port)
         .bind(&req.method)
         .bind(&req.keyword)
+        .bind(&req.dns_record_type)
+        .bind(&req.dns_server)
+        .bind(&req.expected_value)
         .bind(req.interval_secs.max(5))
         .bind(req.retry_interval_secs.max(5))
         .bind(req.max_retries.max(0))
@@ -100,6 +107,8 @@ impl Database {
             .await?;
         Ok(res.rows_affected() > 0)
     }
+
+    // ── Heartbeats & Stats ────────────────────────────────────────────────
 
     pub async fn insert_heartbeat(
         &self,
@@ -221,6 +230,8 @@ impl Database {
         Ok(res.rows_affected())
     }
 
+    // ── Notifications ─────────────────────────────────────────────────────
+
     pub async fn list_notifications(&self) -> Result<Vec<Notification>> {
         let rows = sqlx::query_as::<_, Notification>("SELECT * FROM notification ORDER BY id ASC")
             .fetch_all(&self.pool)
@@ -267,6 +278,180 @@ impl Database {
     pub async fn delete_notification(&self, id: i64) -> Result<bool> {
         let res = sqlx::query("DELETE FROM notification WHERE id = ?")
             .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    // ── Users, Sessions & Passkeys ────────────────────────────────────────
+
+    pub async fn user_count(&self) -> Result<i64> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(count)
+    }
+
+    pub async fn create_user(&self, uuid: &str, username: &str, password_hash: &str) -> Result<User> {
+        let res = sqlx::query(
+            "INSERT INTO user (uuid, username, password_hash) VALUES (?, ?, ?)",
+        )
+        .bind(uuid)
+        .bind(username)
+        .bind(password_hash)
+        .execute(&self.pool)
+        .await?;
+
+        let id = res.last_insert_rowid();
+        let user = sqlx::query_as::<_, User>("SELECT * FROM user WHERE id = ?")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(user)
+    }
+
+    pub async fn get_user_by_username(&self, username: &str) -> Result<Option<User>> {
+        let row = sqlx::query_as::<_, User>("SELECT * FROM user WHERE username = ?")
+            .bind(username)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
+    pub async fn get_user_by_id(&self, id: i64) -> Result<Option<User>> {
+        let row = sqlx::query_as::<_, User>("SELECT * FROM user WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
+    pub async fn set_totp_secret(&self, user_id: i64, secret: Option<&str>, enabled: bool) -> Result<()> {
+        sqlx::query("UPDATE user SET totp_secret = ?, totp_enabled = ? WHERE id = ?")
+            .bind(secret)
+            .bind(enabled)
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn create_session(
+        &self,
+        token: &str,
+        user_id: i64,
+        mfa_verified: bool,
+        ttl_hours: i64,
+    ) -> Result<Session> {
+        let expires_at = (Utc::now() + Duration::hours(ttl_hours))
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string();
+        sqlx::query(
+            "INSERT INTO session (token, user_id, mfa_verified, expires_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(token)
+        .bind(user_id)
+        .bind(mfa_verified)
+        .bind(&expires_at)
+        .execute(&self.pool)
+        .await?;
+
+        let session = sqlx::query_as::<_, Session>("SELECT * FROM session WHERE token = ?")
+            .bind(token)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(session)
+    }
+
+    pub async fn get_valid_session(&self, token: &str) -> Result<Option<Session>> {
+        let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let row = sqlx::query_as::<_, Session>(
+            "SELECT * FROM session WHERE token = ? AND expires_at > ?",
+        )
+        .bind(token)
+        .bind(&now)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn mark_session_mfa_verified(&self, token: &str) -> Result<()> {
+        sqlx::query("UPDATE session SET mfa_verified = 1 WHERE token = ?")
+            .bind(token)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_session(&self, token: &str) -> Result<()> {
+        sqlx::query("DELETE FROM session WHERE token = ?")
+            .bind(token)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn list_passkeys_for_user(&self, user_id: i64) -> Result<Vec<PasskeyRecord>> {
+        let rows = sqlx::query_as::<_, PasskeyRecord>(
+            "SELECT * FROM passkey_credential WHERE user_id = ? ORDER BY id ASC",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn insert_passkey(
+        &self,
+        user_id: i64,
+        credential_id: &str,
+        name: &str,
+        passkey_json: &str,
+    ) -> Result<PasskeyRecord> {
+        let res = sqlx::query(
+            r#"
+            INSERT INTO passkey_credential (user_id, credential_id, name, passkey_json)
+            VALUES (?, ?, ?, ?)
+            "#,
+        )
+        .bind(user_id)
+        .bind(credential_id)
+        .bind(name)
+        .bind(passkey_json)
+        .execute(&self.pool)
+        .await?;
+
+        let id = res.last_insert_rowid();
+        let rec = sqlx::query_as::<_, PasskeyRecord>(
+            "SELECT * FROM passkey_credential WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(rec)
+    }
+
+    pub async fn update_passkey_after_auth(
+        &self,
+        id: i64,
+        passkey_json: &str,
+    ) -> Result<()> {
+        let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        sqlx::query(
+            "UPDATE passkey_credential SET passkey_json = ?, last_used_at = ? WHERE id = ?",
+        )
+        .bind(passkey_json)
+        .bind(&now)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn delete_passkey(&self, id: i64, user_id: i64) -> Result<bool> {
+        let res = sqlx::query("DELETE FROM passkey_credential WHERE id = ? AND user_id = ?")
+            .bind(id)
+            .bind(user_id)
             .execute(&self.pool)
             .await?;
         Ok(res.rows_affected() > 0)

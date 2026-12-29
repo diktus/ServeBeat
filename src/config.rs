@@ -6,6 +6,8 @@ pub struct Config {
     pub port: u16,
     pub database_url: String,
     pub retention_days: i64,
+    pub rp_id: String,
+    pub rp_origin: String,
 }
 
 impl Config {
@@ -21,12 +23,17 @@ impl Config {
             .ok()
             .and_then(|d| d.parse::<i64>().ok())
             .unwrap_or(180);
+        let rp_id = env::var("WEBAUTHN_RP_ID").unwrap_or_else(|_| "localhost".to_string());
+        let rp_origin = env::var("WEBAUTHN_RP_ORIGIN")
+            .unwrap_or_else(|_| format!("http://localhost:{port}"));
 
         Self {
             host,
             port,
             database_url,
             retention_days,
+            rp_id,
+            rp_origin,
         }
     }
 }

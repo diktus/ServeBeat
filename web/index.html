@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ServeBeat — Uptime Monitor</title>
+  <link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+  <!-- Auth / Setup Shell -->
+  <main id="auth-view" class="auth-shell hidden">
+    <section class="auth-card">
+      <div class="brand-row">
+        <span class="pulse-dot"></span>
+        <h1>ServeBeat</h1>
+      </div>
+
+      <!-- Initial Admin Setup -->
+      <form id="setup-form" class="stack hidden">
+        <p class="muted">Create your administrator account to get started.</p>
+        <label>
+          <span>Username</span>
+          <input name="username" type="text" required minlength="3" autocomplete="username" placeholder="admin" />
+        </label>
+        <label>
+          <span>Password</span>
+          <input name="password" type="password" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters" />
+        </label>
+        <button type="submit" class="btn primary">Create Admin Account</button>
+      </form>
+
+      <!-- Login Form -->
+      <form id="login-form" class="stack hidden">
+        <p class="muted">Sign in to your ServeBeat dashboard.</p>
+        <label>
+          <span>Username</span>
+          <input id="login-username" name="username" type="text" required autocomplete="username webauthn" placeholder="admin" />
+        </label>
+        <label>
+          <span>Password</span>
+          <input name="password" type="password" required autocomplete="current-password" />
+        </label>
+        <button type="submit" class="btn primary">Sign In</button>
+        <div class="divider"><span>or</span></div>
+        <button type="button" id="passkey-login-btn" class="btn secondary">Sign in with Passkey</button>
+      </form>
+
+      <!-- MFA Verification Step -->
+      <form id="mfa-form" class="stack hidden">
+        <p class="muted">Two-factor verification required for <strong id="mfa-username"></strong>.</p>
+        <div id="mfa-totp-box" class="stack hidden">
+          <label>
+            <span>Authenticator Code (6 digits)</span>
+            <input name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" />
+          </label>
+          <button type="submit" class="btn primary">Verify TOTP Code</button>
+        </div>
+        <button type="button" id="mfa-passkey-btn" class="btn secondary hidden">Verify with Passkey</button>
+        <button type="button" id="mfa-cancel-btn" class="btn ghost">Back to Sign In</button>
+      </form>
+
+      <p id="auth-error" class="error-msg hidden" role="alert"></p>
+    </section>
+  </main>
+
+  <!-- Main Dashboard -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="brand-row">
+        <span class="pulse-dot"></span>
+        <h1>ServeBeat</h1>
+        <span id="ws-badge" class="pill pill-muted">Connecting...</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-add-monitor" class="btn primary">+ Add Monitor</button>
+        <button id="btn-notifications" class="btn secondary">Notifications</button>
+        <button id="btn-security" class="btn secondary">Security &amp; MFA</button>
+        <button id="btn-logout" class="btn ghost">Sign Out</button>
+      </div>
+    </header>
+
+    <section class="stats-grid">
+      <article class="stat-card">
+        <span class="stat-label">Total Monitors</span>
+        <strong id="stat-total" class="stat-value">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Up</span>
+        <strong id="stat-up" class="stat-value text-up">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Down / Pending</span>
+        <strong id="stat-down" class="stat-value text-down">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Avg Latency (24h)</span>
+        <strong id="stat-ping" class="stat-value">—</strong>
+      </article>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Monitors</h2>
+        <span id="user-pill" class="muted"></span>
+      </div>
+      <div id="monitor-list" class="monitor-list">
+        <p class="muted empty-state">No monitors yet. Click "+ Add Monitor" to start tracking services.</p>
+      </div>
+    </section>
+  </div>
+
+  <!-- Add Monitor Dialog -->
+  <dialog id="dialog-monitor" class="modal">
+    <form id="monitor-form" class="stack">
+      <div class="modal-header">
+        <h2>Add Monitor</h2>
+        <button type="button" class="icon-btn" data-close="dialog-monitor" aria-label="Close">&times;</button>
+      </div>
+      <div class="grid-2">
+        <label>
+          <span>Name</span>
+          <input name="name" type="text" required placeholder="Production API" />
+        </label>
+        <label>
+          <span>Monitor Type</span>
+          <select name="monitor_type" id="monitor-type-select">
+            <option value="http">HTTP(S)</option>
+            <option value="keyword">HTTP(S) Keyword</option>
+            <option value="tcp">TCP Port</option>
+            <option value="dns">DNS Record</option>
+            <option value="ping">ICMP Ping</option>
+            <option value="telnet">Telnet</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="fields-http" class="stack">
+        <label>
+          <span>URL</span>
+          <input name="url" type="url" placeholder="https://example.com/health" />
+        </label>
+        <div class="grid-2">
+          <label>
+            <span>Method</span>
+            <select name="method">
+              <option value="GET">GET</option>
+              <option value="HEAD">HEAD</option>
+              <option value="POST">POST</option>
+            </select>
+          </label>
+          <label>
+            <span>Accepted Status Codes</span>
+            <input name="accepted_statuscodes" type="text" value="200-299" />
+          </label>
+        </div>
+        <label id="field-keyword" class="hidden">
+          <span>Keyword to Match</span>
+          <input name="keyword" type="text" placeholder="ok" />
+        </label>
+      </div>
+
+      <div id="fields-host" class="stack hidden">
+        <div class="grid-2">
+          <label>
+            <span>Hostname / IP</span>
+            <input name="hostname" type="text" placeholder="example.com or 1.1.1.1" />
+          </label>
+          <label id="field-port">
+            <span>Port</span>
+            <input name="port" type="number" min="1" max="65535" placeholder="443" />
+          </label>
+        </div>
+      </div>
+
+      <div id="fields-dns" class="stack hidden">
+        <div class="grid-2">
+          <label>
+            <span>Record Type</span>
+            <select name="dns_record_type">
+              <option value="A">A</option>
+              <option value="AAAA">AAAA</option>
+              <option value="CNAME">CNAME</option>
+              <option value="MX">MX</option>
+              <option value="TXT">TXT</option>
+              <option value="NS">NS</option>
+            </select>
+          </label>
+          <label>
+            <span>DNS Server (optional)</span>
+            <input name="dns_server" type="text" placeholder="1.1.1.1" />
+          </label>
+        </div>
+      </div>
+
+      <label id="field-expected" class="hidden">
+        <span>Expected Value / Banner (optional)</span>
+        <input name="expected_value" type="text" placeholder="Expected IP or Telnet banner text" />
+      </label>
+
+      <div class="grid-3">
+        <label>
+          <span>Interval (sec)</span>
+          <input name="interval_secs" type="number" min="5" value="60" />
+        </label>
+        <label>
+          <span>Max Retries</span>
+          <input name="max_retries" type="number" min="0" value="1" />
+        </label>
+        <label>
+          <span>Timeout (sec)</span>
+          <input name="timeout_secs" type="number" min="1" value="10" />
+        </label>
+      </div>
+
+      <div class="row-checks">
+        <label class="check-label"><input type="checkbox" name="ignore_tls" /> Ignore TLS errors</label>
+        <label class="check-label"><input type="checkbox" name="upside_down" /> Upside Down</label>
+      </div>
+
+      <p id="monitor-form-error" class="error-msg hidden"></p>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close="dialog-monitor">Cancel</button>
+        <button type="submit" class="btn primary">Create Monitor</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Security & MFA Dialog -->
+  <dialog id="dialog-security" class="modal">
+    <div class="stack">
+      <div class="modal-header">
+        <h2>Security &amp; MFA</h2>
+        <button type="button" class="icon-btn" data-close="dialog-security" aria-label="Close">&times;</button>
+      </div>
+
+      <!-- TOTP Section -->
+      <section class="sub-card stack">
+        <div class="panel-header">
+          <h3>Authenticator App (TOTP)</h3>
+          <span id="totp-status-badge" class="pill pill-muted">Disabled</span>
+        </div>
+        <div id="totp-disabled-actions">
+          <button type="button" id="btn-totp-setup" class="btn secondary">Set Up TOTP Authenticator</button>
+        </div>
+        <div id="totp-setup-box" class="stack hidden">
+          <p class="muted">Scan this QR code with your authenticator app, or enter the secret manually:</p>
+          <div class="qr-row">
+            <img id="totp-qr-img" alt="TOTP QR Code" class="qr-img" />
+            <code id="totp-secret-text" class="secret-box"></code>
+          </div>
+          <form id="totp-enable-form" class="inline-form">
+            <input name="code" type="text" inputmode="numeric" maxlength="6" required placeholder="6-digit code" />
+            <button type="submit" class="btn primary">Enable TOTP</button>
+          </form>
+        </div>
+        <div id="totp-enabled-actions" class="hidden">
+          <button type="button" id="btn-totp-disable" class="btn danger">Disable TOTP</button>
+        </div>
+      </section>
+
+      <!-- Passkey Section -->
+      <section class="sub-card stack">
+        <div class="panel-header">
+          <h3>Passkeys (WebAuthn / FIDO2)</h3>
+        </div>
+        <p class="muted">Register a hardware key or platform passkey (Touch ID, Windows Hello, 1Password) for passwordless login or MFA.</p>
+        <form id="passkey-register-form" class="inline-form">
+          <input name="name" type="text" placeholder="Device name (e.g. MacBook Touch ID)" required />
+          <button type="submit" id="btn-register-passkey" class="btn primary">+ Register Passkey</button>
+        </form>
+        <div id="passkey-list" class="stack"></div>
+      </section>
+
+      <p id="security-msg" class="info-msg hidden"></p>
+    </div>
+  </dialog>
+
+  <!-- Notifications Dialog -->
+  <dialog id="dialog-notifications" class="modal">
+    <div class="stack">
+      <div class="modal-header">
+        <h2>Notifications</h2>
+        <button type="button" class="icon-btn" data-close="dialog-notifications" aria-label="Close">&times;</button>
+      </div>
+      <form id="notif-form" class="stack">
+        <div class="grid-2">
+          <label>
+            <span>Name</span>
+            <input name="name" type="text" required placeholder="Ops Webhook" />
+          </label>
+          <label>
+            <span>Webhook URL</span>
+            <input name="url" type="url" required placeholder="https://hooks.example.com/..." />
+          </label>
+        </div>
+        <button type="submit" class="btn primary">Add Webhook</button>
+      </form>
+      <div id="notif-list" class="stack"></div>
+    </div>
+  </dialog>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>
