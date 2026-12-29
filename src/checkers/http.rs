@@ -50,7 +50,9 @@ impl MonitorChecker for HttpChecker {
         let start = Instant::now();
         let resp = req_builder.send().await?;
         let status_code = resp.status().as_u16();
-        let body = if monitor.monitor_type == "keyword" {
+        let body = if monitor.monitor_type == "keyword"
+            || !is_status_accepted(status_code, &monitor.accepted_statuscodes)
+        {
             resp.text().await.unwrap_or_default()
         } else {
             String::new()
@@ -58,12 +60,24 @@ impl MonitorChecker for HttpChecker {
         let ping_ms = start.elapsed().as_millis() as i64;
 
         if !is_status_accepted(status_code, &monitor.accepted_statuscodes) {
-            return Ok(CheckResult {
-                is_up: false,
-                msg: format!(
+            let snippet: String = body
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(120)
+                .collect();
+            let msg = if snippet.is_empty() {
+                format!(
                     "HTTP {status_code} not in accepted range ({})",
                     monitor.accepted_statuscodes
-                ),
+                )
+            } else {
+                format!("HTTP {status_code}: {snippet}")
+            };
+            return Ok(CheckResult {
+                is_up: false,
+                msg,
                 ping_ms: Some(ping_ms),
             });
         }

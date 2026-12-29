@@ -128,7 +128,10 @@ async fn list_monitors(
     State(state): State<AppState>,
 ) -> impl IntoResponse {
     match state.db.list_monitors().await {
-        Ok(monitors) => (StatusCode::OK, Json(json!(monitors))).into_response(),
+        Ok(monitors) => {
+            let list: Vec<_> = monitors.iter().map(|m| m.to_public_json()).collect();
+            (StatusCode::OK, Json(json!(list))).into_response()
+        }
         Err(err) => internal_err(err),
     }
 }
@@ -139,7 +142,7 @@ async fn get_monitor(
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
     match state.db.get_monitor(id).await {
-        Ok(Some(monitor)) => (StatusCode::OK, Json(json!(monitor))).into_response(),
+        Ok(Some(monitor)) => (StatusCode::OK, Json(monitor.to_public_json())).into_response(),
         Ok(None) => (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "Monitor not found" })),
@@ -167,7 +170,7 @@ async fn create_monitor(
             if monitor.active {
                 state.scheduler.start_monitor(monitor.clone()).await;
             }
-            (StatusCode::CREATED, Json(json!(monitor))).into_response()
+            (StatusCode::CREATED, Json(monitor.to_public_json())).into_response()
         }
         Err(err) => internal_err(err),
     }
@@ -194,7 +197,7 @@ async fn update_monitor(
             } else {
                 state.scheduler.stop_monitor(id).await;
             }
-            (StatusCode::OK, Json(json!(monitor))).into_response()
+            (StatusCode::OK, Json(monitor.to_public_json())).into_response()
         }
         Ok(None) => (
             StatusCode::NOT_FOUND,

@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
+          - runner: ubuntu-22.04
             target_name: servebeat-linux-amd64
           - runner: ubuntu-24.04-arm
             target_name: servebeat-linux-arm64

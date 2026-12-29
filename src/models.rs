@@ -63,6 +63,24 @@ pub struct Monitor {
     pub created_at: String,
 }
 
+impl Monitor {
+    pub fn to_public_json(&self) -> serde_json::Value {
+        let mut val = serde_json::to_value(self).unwrap_or(serde_json::Value::Null);
+        if let Some(obj) = val.as_object_mut() {
+            let has_secret = self
+                .cf_access_client_secret
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            obj.insert(
+                "has_cf_access_secret".to_string(),
+                serde_json::Value::Bool(has_secret),
+            );
+        }
+        val
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateMonitorRequest {
     pub name: String,

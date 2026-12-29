@@ -475,6 +475,7 @@
     $("#monitor-modal-title").textContent = "Add Monitor";
     $("#monitor-submit-btn").textContent = "Create Monitor";
     form.elements.cf_access_client_secret.placeholder = "••••••••";
+    $("#cf-secret-status").classList.add("hidden");
     $("#monitor-form-error").classList.add("hidden");
     syncMonitorFields();
     syncCfAuthFields();
@@ -508,12 +509,14 @@
     form.elements.upside_down.checked = Boolean(m.upside_down);
 
     const hasCf = Boolean(m.cf_access_client_id);
+    const hasSecret = Boolean(m.has_cf_access_secret);
     cfAuthToggle.checked = hasCf;
     form.elements.cf_access_client_id.value = m.cf_access_client_id || "";
     form.elements.cf_access_client_secret.value = "";
-    form.elements.cf_access_client_secret.placeholder = hasCf
-      ? "Leave blank to keep existing secret"
-      : "••••••••";
+    form.elements.cf_access_client_secret.placeholder = hasSecret
+      ? "Leave blank to keep saved secret"
+      : "Enter secret";
+    $("#cf-secret-status").classList.toggle("hidden", !hasSecret);
 
     syncMonitorFields();
     syncCfAuthFields();
