@@ -19,7 +19,23 @@ Lightweight, single-binary self-hosted uptime monitoring service written in Rust
 - **Notifications**: Extensible provider architecture with built-in JSON Webhook alerts
 - **Prometheus Metrics**: Built-in `/metrics` endpoint (`monitor_status`, `monitor_response_time`)
 
-## Build & Run (Single Binary)
+## Quick Install (Linux Single Binary)
+
+Install the latest release binary + `systemd` service automatically:
+
+```bash
+curl -fsSL https://github.com/diktus/ServeBeat/releases/latest/download/installer.sh | sudo bash
+```
+
+Binary-only (without `systemd`):
+
+```bash
+curl -fsSL https://github.com/diktus/ServeBeat/releases/latest/download/installer.sh | sudo bash -s -- --no-systemd
+```
+
+Releases & binaries: https://github.com/diktus/ServeBeat/releases
+
+## Build from Source (Single Binary)
 
 ```bash
 cargo build --release
