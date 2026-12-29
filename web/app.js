@@ -385,6 +385,7 @@
                 <span class="pill ${sInfo.cls}">${sInfo.label}</span>
                 <strong>${escapeHtml(m.name)}</strong>
                 <span class="pill pill-type">${escapeHtml(m.monitor_type)}</span>
+                ${m.cf_access_client_id ? `<span class="pill pill-pending">CF Access</span>` : ""}
                 <span class="muted">${escapeHtml(formatTarget(m))}</span>
               </div>
               <div class="monitor-actions">
@@ -451,10 +452,17 @@
   }
   monitorTypeSelect.addEventListener("change", syncMonitorFields);
 
+  const cfAuthToggle = $("#cf-auth-toggle");
+  function syncCfAuthFields() {
+    $("#fields-cf-auth").classList.toggle("hidden", !cfAuthToggle.checked);
+  }
+  cfAuthToggle.addEventListener("change", syncCfAuthFields);
+
   $("#btn-add-monitor").addEventListener("click", () => {
     $("#monitor-form").reset();
     $("#monitor-form-error").classList.add("hidden");
     syncMonitorFields();
+    syncCfAuthFields();
     $("#dialog-monitor").showModal();
   });
 
@@ -481,6 +489,8 @@
       timeout_secs: Number(fd.get("timeout_secs") || 10),
       ignore_tls: fd.get("ignore_tls") === "on",
       upside_down: fd.get("upside_down") === "on",
+      cf_access_client_id: cfAuthToggle.checked ? (fd.get("cf_access_client_id") || null) : null,
+      cf_access_client_secret: cfAuthToggle.checked ? (fd.get("cf_access_client_secret") || null) : null,
     };
 
     try {

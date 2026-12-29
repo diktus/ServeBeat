@@ -25,11 +25,30 @@ impl MonitorChecker for HttpChecker {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(monitor.timeout_secs.max(1) as u64))
             .danger_accept_invalid_certs(monitor.ignore_tls)
-            .user_agent("ServeBeat/0.1")
+            .user_agent("ServeBeat/0.2.1")
             .build()?;
 
+        let mut req_builder = client.request(method, url);
+
+        if let (Some(cf_id), Some(cf_secret)) = (
+            monitor
+                .cf_access_client_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            monitor
+                .cf_access_client_secret
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        ) {
+            req_builder = req_builder
+                .header("CF-Access-Client-Id", cf_id)
+                .header("CF-Access-Client-Secret", cf_secret);
+        }
+
         let start = Instant::now();
-        let resp = client.request(method, url).send().await?;
+        let resp = req_builder.send().await?;
         let status_code = resp.status().as_u16();
         let body = if monitor.monitor_type == "keyword" {
             resp.text().await.unwrap_or_default()

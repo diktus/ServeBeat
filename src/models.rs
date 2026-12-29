@@ -57,6 +57,9 @@ pub struct Monitor {
     pub ignore_tls: bool,
     pub upside_down: bool,
     pub accepted_statuscodes: String,
+    pub cf_access_client_id: Option<String>,
+    #[serde(skip_serializing)]
+    pub cf_access_client_secret: Option<String>,
     pub created_at: String,
 }
 
@@ -91,6 +94,8 @@ pub struct CreateMonitorRequest {
     pub upside_down: bool,
     #[serde(default = "default_statuscodes")]
     pub accepted_statuscodes: String,
+    pub cf_access_client_id: Option<String>,
+    pub cf_access_client_secret: Option<String>,
 }
 
 fn default_true() -> bool {

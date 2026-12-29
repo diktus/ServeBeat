@@ -55,8 +55,9 @@ impl Database {
                 name, active, monitor_type, url, hostname, port, method, keyword,
                 dns_record_type, dns_server, expected_value,
                 interval_secs, retry_interval_secs, max_retries, timeout_secs,
-                ignore_tls, upside_down, accepted_statuscodes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ignore_tls, upside_down, accepted_statuscodes,
+                cf_access_client_id, cf_access_client_secret
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&req.name)
@@ -77,6 +78,18 @@ impl Database {
         .bind(req.ignore_tls)
         .bind(req.upside_down)
         .bind(&req.accepted_statuscodes)
+        .bind(
+            req.cf_access_client_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        )
+        .bind(
+            req.cf_access_client_secret
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        )
         .execute(&self.pool)
         .await?;
 

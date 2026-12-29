@@ -157,6 +157,22 @@
           <span>Keyword to Match</span>
           <input name="keyword" type="text" placeholder="ok" />
         </label>
+        <div class="sub-card stack">
+          <label class="check-label">
+            <input type="checkbox" id="cf-auth-toggle" />
+            <span>Cloudflare Access Service Auth (CF-Access-Client-Id / Secret)</span>
+          </label>
+          <div id="fields-cf-auth" class="grid-2 hidden">
+            <label>
+              <span>CF-Access-Client-Id</span>
+              <input name="cf_access_client_id" type="text" autocomplete="off" placeholder="xxxx.access" />
+            </label>
+            <label>
+              <span>CF-Access-Client-Secret</span>
+              <input name="cf_access_client_secret" type="password" autocomplete="new-password" placeholder="••••••••" />
+            </label>
+          </div>
+        </div>
       </div>
 
       <div id="fields-host" class="stack hidden">

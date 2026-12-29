@@ -6,7 +6,7 @@ Lightweight, single-binary self-hosted uptime monitoring service written in Rust
 
 - **Single Binary**: Embedded Dashboard UI, SQLite (WAL mode) with auto-migrations, and all checkers compiled into one standalone executable — no Docker or Node.js required.
 - **Checkers**:
-  - `http` / `keyword` — HTTP(S) status code ranges, custom methods, keyword matching, TLS ignore, upside-down mode
+  - `http` / `keyword` — HTTP(S) status code ranges, custom methods, keyword matching, TLS ignore, upside-down mode, and **Cloudflare Access Service Auth** (`CF-Access-Client-Id` / `CF-Access-Client-Secret`)
   - `tcp` — TCP port connectivity
   - `dns` — Async DNS lookups (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, custom DNS server, expected record check)
   - `ping` — ICMP ping with RTT parsing
