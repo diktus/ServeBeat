@@ -101,6 +101,95 @@ impl Database {
         Ok(monitor)
     }
 
+    pub async fn update_monitor(&self, id: i64, req: &CreateMonitorRequest) -> Result<Option<Monitor>> {
+        let cf_id = req
+            .cf_access_client_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let cf_secret = req
+            .cf_access_client_secret
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let res = if req.clear_cf_access_auth {
+            sqlx::query(
+                r#"
+                UPDATE monitor SET
+                    name = ?, active = ?, monitor_type = ?, url = ?, hostname = ?, port = ?,
+                    method = ?, keyword = ?, dns_record_type = ?, dns_server = ?, expected_value = ?,
+                    interval_secs = ?, retry_interval_secs = ?, max_retries = ?, timeout_secs = ?,
+                    ignore_tls = ?, upside_down = ?, accepted_statuscodes = ?,
+                    cf_access_client_id = NULL, cf_access_client_secret = NULL
+                WHERE id = ?
+                "#,
+            )
+            .bind(&req.name)
+            .bind(req.active)
+            .bind(&req.monitor_type)
+            .bind(&req.url)
+            .bind(&req.hostname)
+            .bind(req.port)
+            .bind(&req.method)
+            .bind(&req.keyword)
+            .bind(&req.dns_record_type)
+            .bind(&req.dns_server)
+            .bind(&req.expected_value)
+            .bind(req.interval_secs.max(5))
+            .bind(req.retry_interval_secs.max(5))
+            .bind(req.max_retries.max(0))
+            .bind(req.timeout_secs.max(1))
+            .bind(req.ignore_tls)
+            .bind(req.upside_down)
+            .bind(&req.accepted_statuscodes)
+            .bind(id)
+            .execute(&self.pool)
+            .await?
+        } else {
+            sqlx::query(
+                r#"
+                UPDATE monitor SET
+                    name = ?, active = ?, monitor_type = ?, url = ?, hostname = ?, port = ?,
+                    method = ?, keyword = ?, dns_record_type = ?, dns_server = ?, expected_value = ?,
+                    interval_secs = ?, retry_interval_secs = ?, max_retries = ?, timeout_secs = ?,
+                    ignore_tls = ?, upside_down = ?, accepted_statuscodes = ?,
+                    cf_access_client_id = ?,
+                    cf_access_client_secret = COALESCE(?, cf_access_client_secret)
+                WHERE id = ?
+                "#,
+            )
+            .bind(&req.name)
+            .bind(req.active)
+            .bind(&req.monitor_type)
+            .bind(&req.url)
+            .bind(&req.hostname)
+            .bind(req.port)
+            .bind(&req.method)
+            .bind(&req.keyword)
+            .bind(&req.dns_record_type)
+            .bind(&req.dns_server)
+            .bind(&req.expected_value)
+            .bind(req.interval_secs.max(5))
+            .bind(req.retry_interval_secs.max(5))
+            .bind(req.max_retries.max(0))
+            .bind(req.timeout_secs.max(1))
+            .bind(req.ignore_tls)
+            .bind(req.upside_down)
+            .bind(&req.accepted_statuscodes)
+            .bind(cf_id)
+            .bind(cf_secret)
+            .bind(id)
+            .execute(&self.pool)
+            .await?
+        };
+
+        if res.rows_affected() == 0 {
+            return Ok(None);
+        }
+        self.get_monitor(id).await
+    }
+
     pub async fn set_monitor_active(&self, id: i64, active: bool) -> Result<Option<Monitor>> {
         let res = sqlx::query("UPDATE monitor SET active = ? WHERE id = ?")
             .bind(active)

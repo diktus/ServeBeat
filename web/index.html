@@ -113,7 +113,7 @@
   <dialog id="dialog-monitor" class="modal">
     <form id="monitor-form" class="stack">
       <div class="modal-header">
-        <h2>Add Monitor</h2>
+        <h2 id="monitor-modal-title">Add Monitor</h2>
         <button type="button" class="icon-btn" data-close="dialog-monitor" aria-label="Close">&times;</button>
       </div>
       <div class="grid-2">
@@ -236,7 +236,7 @@
       <p id="monitor-form-error" class="error-msg hidden"></p>
       <div class="modal-footer">
         <button type="button" class="btn ghost" data-close="dialog-monitor">Cancel</button>
-        <button type="submit" class="btn primary">Create Monitor</button>
+        <button type="submit" id="monitor-submit-btn" class="btn primary">Create Monitor</button>
       </div>
     </form>
   </dialog>

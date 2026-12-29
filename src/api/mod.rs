@@ -71,7 +71,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/monitors", get(list_monitors).post(create_monitor))
         .route(
             "/api/monitors/{id}",
-            get(get_monitor).delete(delete_monitor),
+            get(get_monitor).put(update_monitor).delete(delete_monitor),
         )
         .route("/api/monitors/{id}/pause", post(pause_monitor))
         .route("/api/monitors/{id}/resume", post(resume_monitor))
@@ -167,6 +167,38 @@ async fn create_monitor(
             }
             (StatusCode::CREATED, Json(json!(monitor))).into_response()
         }
+        Err(err) => internal_err(err),
+    }
+}
+
+async fn update_monitor(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<CreateMonitorRequest>,
+) -> impl IntoResponse {
+    if req.name.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Monitor name is required" })),
+        )
+            .into_response();
+    }
+
+    match state.db.update_monitor(id, &req).await {
+        Ok(Some(monitor)) => {
+            if monitor.active {
+                state.scheduler.start_monitor(monitor.clone()).await;
+            } else {
+                state.scheduler.stop_monitor(id).await;
+            }
+            (StatusCode::OK, Json(json!(monitor))).into_response()
+        }
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Monitor not found" })),
+        )
+            .into_response(),
         Err(err) => internal_err(err),
     }
 }

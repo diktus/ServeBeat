@@ -389,6 +389,7 @@
                 <span class="muted">${escapeHtml(formatTarget(m))}</span>
               </div>
               <div class="monitor-actions">
+                <button class="btn secondary sm" data-action="edit" data-id="${m.id}">Edit</button>
                 <button class="btn secondary sm" data-action="${m.active ? "pause" : "resume"}" data-id="${m.id}">
                   ${m.active ? "Pause" : "Resume"}
                 </button>
@@ -411,8 +412,13 @@
   $("#monitor-list").addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-action]");
     if (!btn) return;
-    const id = btn.dataset.id;
+    const id = Number(btn.dataset.id);
     const action = btn.dataset.action;
+    if (action === "edit") {
+      const m = state.monitors.find((item) => item.id === id);
+      if (m) openEditMonitorModal(m);
+      return;
+    }
     try {
       if (action === "pause") await api(`/api/monitors/${id}/pause`, { method: "POST" });
       if (action === "resume") await api(`/api/monitors/${id}/resume`, { method: "POST" });
@@ -452,19 +458,69 @@
   }
   monitorTypeSelect.addEventListener("change", syncMonitorFields);
 
+  let editingMonitorId = null;
+  let editingMonitorActive = true;
+
   const cfAuthToggle = $("#cf-auth-toggle");
   function syncCfAuthFields() {
     $("#fields-cf-auth").classList.toggle("hidden", !cfAuthToggle.checked);
   }
   cfAuthToggle.addEventListener("change", syncCfAuthFields);
 
-  $("#btn-add-monitor").addEventListener("click", () => {
-    $("#monitor-form").reset();
+  function openAddMonitorModal() {
+    editingMonitorId = null;
+    editingMonitorActive = true;
+    const form = $("#monitor-form");
+    form.reset();
+    $("#monitor-modal-title").textContent = "Add Monitor";
+    $("#monitor-submit-btn").textContent = "Create Monitor";
+    form.elements.cf_access_client_secret.placeholder = "••••••••";
     $("#monitor-form-error").classList.add("hidden");
     syncMonitorFields();
     syncCfAuthFields();
     $("#dialog-monitor").showModal();
-  });
+  }
+
+  function openEditMonitorModal(m) {
+    editingMonitorId = m.id;
+    editingMonitorActive = Boolean(m.active);
+    const form = $("#monitor-form");
+    form.reset();
+    $("#monitor-modal-title").textContent = "Edit Monitor";
+    $("#monitor-submit-btn").textContent = "Save Changes";
+    $("#monitor-form-error").classList.add("hidden");
+
+    form.elements.name.value = m.name || "";
+    form.elements.monitor_type.value = m.monitor_type || "http";
+    form.elements.url.value = m.url || "";
+    form.elements.method.value = m.method || "GET";
+    form.elements.accepted_statuscodes.value = m.accepted_statuscodes || "200-299";
+    form.elements.keyword.value = m.keyword || "";
+    form.elements.hostname.value = m.hostname || "";
+    form.elements.port.value = m.port != null ? String(m.port) : "";
+    form.elements.dns_record_type.value = m.dns_record_type || "A";
+    form.elements.dns_server.value = m.dns_server || "";
+    form.elements.expected_value.value = m.expected_value || "";
+    form.elements.interval_secs.value = String(m.interval_secs ?? 60);
+    form.elements.max_retries.value = String(m.max_retries ?? 0);
+    form.elements.timeout_secs.value = String(m.timeout_secs ?? 10);
+    form.elements.ignore_tls.checked = Boolean(m.ignore_tls);
+    form.elements.upside_down.checked = Boolean(m.upside_down);
+
+    const hasCf = Boolean(m.cf_access_client_id);
+    cfAuthToggle.checked = hasCf;
+    form.elements.cf_access_client_id.value = m.cf_access_client_id || "";
+    form.elements.cf_access_client_secret.value = "";
+    form.elements.cf_access_client_secret.placeholder = hasCf
+      ? "Leave blank to keep existing secret"
+      : "••••••••";
+
+    syncMonitorFields();
+    syncCfAuthFields();
+    $("#dialog-monitor").showModal();
+  }
+
+  $("#btn-add-monitor").addEventListener("click", openAddMonitorModal);
 
   $("#monitor-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -474,6 +530,7 @@
     const portRaw = fd.get("port");
     const payload = {
       name: fd.get("name"),
+      active: editingMonitorId ? editingMonitorActive : true,
       monitor_type: fd.get("monitor_type"),
       url: fd.get("url") || null,
       hostname: fd.get("hostname") || null,
@@ -491,10 +548,18 @@
       upside_down: fd.get("upside_down") === "on",
       cf_access_client_id: cfAuthToggle.checked ? (fd.get("cf_access_client_id") || null) : null,
       cf_access_client_secret: cfAuthToggle.checked ? (fd.get("cf_access_client_secret") || null) : null,
+      clear_cf_access_auth: !cfAuthToggle.checked,
     };
 
     try {
-      await api("/api/monitors", { method: "POST", body: JSON.stringify(payload) });
+      if (editingMonitorId) {
+        await api(`/api/monitors/${editingMonitorId}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await api("/api/monitors", { method: "POST", body: JSON.stringify(payload) });
+      }
       $("#dialog-monitor").close();
       await loadDashboard();
     } catch (err) {

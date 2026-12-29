@@ -96,6 +96,8 @@ pub struct CreateMonitorRequest {
     pub accepted_statuscodes: String,
     pub cf_access_client_id: Option<String>,
     pub cf_access_client_secret: Option<String>,
+    #[serde(default)]
+    pub clear_cf_access_auth: bool,
 }
 
 fn default_true() -> bool {
