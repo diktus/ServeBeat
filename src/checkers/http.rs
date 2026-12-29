@@ -25,7 +25,7 @@ impl MonitorChecker for HttpChecker {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(monitor.timeout_secs.max(1) as u64))
             .danger_accept_invalid_certs(monitor.ignore_tls)
-            .user_agent("ServeBeat/0.2.2")
+            .user_agent(concat!("ServeBeat/", env!("CARGO_PKG_VERSION")))
             .build()?;
 
         let mut req_builder = client.request(method, url);

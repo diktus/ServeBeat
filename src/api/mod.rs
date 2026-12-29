@@ -18,6 +18,7 @@ use crate::db::Database;
 use crate::models::{CreateMonitorRequest, CreateNotificationRequest, LiveEvent};
 use crate::scheduler::Scheduler;
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const INDEX_HTML: &str = include_str!("../../web/index.html");
 const STYLE_CSS: &str = include_str!("../../web/style.css");
 const APP_JS: &str = include_str!("../../web/app.js");
@@ -88,10 +89,11 @@ pub fn router(state: AppState) -> Router {
 }
 
 async fn serve_index() -> impl IntoResponse {
+    let html = INDEX_HTML.replace("__VERSION__", VERSION);
     (
         StatusCode::OK,
-        [(header::CACHE_CONTROL, "no-cache")],
-        Html(INDEX_HTML),
+        [(header::CACHE_CONTROL, "no-store, no-cache, must-revalidate")],
+        Html(html),
     )
 }
 
@@ -100,7 +102,7 @@ async fn serve_css() -> impl IntoResponse {
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
+            (header::CACHE_CONTROL, "no-store, no-cache, must-revalidate"),
         ],
         STYLE_CSS,
     )
@@ -111,14 +113,14 @@ async fn serve_js() -> impl IntoResponse {
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
+            (header::CACHE_CONTROL, "no-store, no-cache, must-revalidate"),
         ],
         APP_JS,
     )
 }
 
 async fn health() -> impl IntoResponse {
-    Json(json!({ "status": "ok", "service": "servebeat" }))
+    Json(json!({ "status": "ok", "service": "servebeat", "version": VERSION }))
 }
 
 async fn list_monitors(

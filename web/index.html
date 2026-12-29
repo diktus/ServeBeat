@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ServeBeat — Uptime Monitor</title>
-  <link rel="stylesheet" href="/assets/style.css" />
+  <link rel="stylesheet" href="/assets/style.css?v=__VERSION__" />
 </head>
 <body>
   <!-- Auth / Setup Shell -->
@@ -13,6 +13,7 @@
       <div class="brand-row">
         <span class="pulse-dot"></span>
         <h1>ServeBeat</h1>
+        <span class="pill pill-muted">v__VERSION__</span>
       </div>
 
       <!-- Initial Admin Setup -->
@@ -69,6 +70,7 @@
       <div class="brand-row">
         <span class="pulse-dot"></span>
         <h1>ServeBeat</h1>
+        <span class="pill pill-muted">v__VERSION__</span>
         <span id="ws-badge" class="pill pill-muted">Connecting...</span>
       </div>
       <div class="topbar-actions">
@@ -315,6 +317,6 @@
     </div>
   </dialog>
 
-  <script src="/assets/app.js"></script>
+  <script src="/assets/app.js?v=__VERSION__"></script>
 </body>
 </html>
