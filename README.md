@@ -94,6 +94,8 @@ WantedBy=multi-user.target
 - `GET /health` — Server health check
 - `GET /metrics` — Prometheus exposition metrics
 - `GET /ws` — Live heartbeat WebSocket stream (authenticated)
-- `GET/POST /api/monitors`, `GET/PUT/DELETE /api/monitors/{id}`, `POST /api/monitors/{id}/pause|resume`
+- `GET/POST /api/monitors`, `GET/PUT/DELETE /api/monitors/{id}`, `POST /api/monitors/{id}/pause|resume|reset`
+- `GET/POST /api/groups`, `DELETE /api/groups/{id}`
+- `GET/POST /api/cf-profiles`, `DELETE /api/cf-profiles/{id}`
 - `GET /api/monitors/{id}/heartbeats?limit=50`, `GET /api/monitors/{id}/stats`
 - `GET/POST /api/notifications`, `DELETE /api/notifications/{id}`

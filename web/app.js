@@ -2,6 +2,8 @@
   const state = {
     user: null,
     monitors: [],
+    groups: [],
+    cfProfiles: [],
     heartbeats: new Map(), // monitor_id -> Heartbeat[]
     stats: new Map(),      // monitor_id -> UptimeStats
     ws: null,
@@ -259,8 +261,14 @@
 
   async function loadDashboard() {
     $("#user-pill").textContent = state.user ? `Signed in as ${state.user.username}` : "";
-    const monitors = await api("/api/monitors");
+    const [monitors, groups, cfProfiles] = await Promise.all([
+      api("/api/monitors"),
+      api("/api/groups"),
+      api("/api/cf-profiles"),
+    ]);
     state.monitors = monitors;
+    state.groups = groups;
+    state.cfProfiles = cfProfiles;
 
     await Promise.all(
       monitors.map(async (m) => {
@@ -358,55 +366,110 @@
       return;
     }
 
-    listEl.innerHTML = state.monitors
-      .map((m) => {
-        const hbs = state.heartbeats.get(m.id) || [];
-        const latest = hbs[0];
-        const st = state.stats.get(m.id);
-        const sInfo = m.active ? statusInfo(latest?.status) : { label: "PAUSED", cls: "pill-muted" };
-        const uptime = st ? `${st.uptime_24h.toFixed(1)}%` : "—";
-        const ping = latest?.ping_ms != null ? `${latest.ping_ms} ms` : "—";
+    const profileMap = new Map(state.cfProfiles.map((p) => [p.id, p]));
 
-        // Render up to 24 pills oldest -> newest
-        const ordered = [...hbs].reverse();
-        const pills = Array.from({ length: 24 }, (_, idx) => {
-          const offset = 24 - ordered.length;
-          const hb = idx >= offset ? ordered[idx - offset] : null;
-          if (!hb) return `<span class="beat-pill"></span>`;
-          const cls = hb.status === 1 ? "up" : hb.status === 2 ? "pending" : "down";
-          const title = `${statusInfo(hb.status).label} (${hb.ping_ms ?? "-"} ms) — ${hb.msg}`;
-          return `<span class="beat-pill ${cls}" title="${escapeHtml(title)}"></span>`;
-        }).join("");
+    const renderMonitorCard = (m) => {
+      const hbs = state.heartbeats.get(m.id) || [];
+      const latest = hbs[0];
+      const st = state.stats.get(m.id);
+      const sInfo = m.active ? statusInfo(latest?.status) : { label: "PAUSED", cls: "pill-muted" };
+      const uptime = st ? `${st.uptime_24h.toFixed(1)}%` : "—";
+      const ping = latest?.ping_ms != null ? `${latest.ping_ms} ms` : "—";
 
-        return `
-          <article class="monitor-card" data-id="${m.id}">
-            <div class="monitor-top">
-              <div class="monitor-title">
-                <span class="pill ${sInfo.cls}">${sInfo.label}</span>
-                <strong>${escapeHtml(m.name)}</strong>
-                <span class="pill pill-type">${escapeHtml(m.monitor_type)}</span>
-                ${m.cf_access_client_id ? `<span class="pill pill-pending">CF Access</span>` : ""}
-                <span class="muted">${escapeHtml(formatTarget(m))}</span>
-              </div>
-              <div class="monitor-actions">
-                <button class="btn secondary sm" data-action="edit" data-id="${m.id}">Edit</button>
-                <button class="btn secondary sm" data-action="${m.active ? "pause" : "resume"}" data-id="${m.id}">
-                  ${m.active ? "Pause" : "Resume"}
-                </button>
-                <button class="btn danger sm" data-action="delete" data-id="${m.id}">Delete</button>
-              </div>
+      const cfBadge = m.cf_profile_id && profileMap.has(m.cf_profile_id)
+        ? `<span class="pill pill-pending">CF: ${escapeHtml(profileMap.get(m.cf_profile_id).name)}</span>`
+        : m.cf_access_client_id
+          ? `<span class="pill pill-pending">CF Access</span>`
+          : "";
+
+      const ordered = [...hbs].reverse();
+      const pills = Array.from({ length: 24 }, (_, idx) => {
+        const offset = 24 - ordered.length;
+        const hb = idx >= offset ? ordered[idx - offset] : null;
+        if (!hb) return `<span class="beat-pill"></span>`;
+        const cls = hb.status === 1 ? "up" : hb.status === 2 ? "pending" : "down";
+        const title = `${statusInfo(hb.status).label} (${hb.ping_ms ?? "-"} ms) — ${hb.msg}`;
+        return `<span class="beat-pill ${cls}" title="${escapeHtml(title)}"></span>`;
+      }).join("");
+
+      return `
+        <article class="monitor-card" data-id="${m.id}">
+          <div class="monitor-top">
+            <div class="monitor-title">
+              <span class="pill ${sInfo.cls}">${sInfo.label}</span>
+              <strong>${escapeHtml(m.name)}</strong>
+              <span class="pill pill-type">${escapeHtml(m.monitor_type)}</span>
+              ${cfBadge}
+              <span class="muted">${escapeHtml(formatTarget(m))}</span>
             </div>
-            <div class="beat-bar">${pills}</div>
-            <div class="monitor-meta">
-              <span>24h Uptime: <strong>${uptime}</strong></span>
-              <span>Latency: <strong>${ping}</strong></span>
-              <span>Interval: <strong>${m.interval_secs}s</strong></span>
-              <span>${escapeHtml(latest?.msg || "Waiting for first check...")}</span>
+            <div class="monitor-actions">
+              <button class="btn secondary sm" data-action="edit" data-id="${m.id}">Edit</button>
+              <button class="btn secondary sm" data-action="reset" data-id="${m.id}">Reset</button>
+              <button class="btn secondary sm" data-action="${m.active ? "pause" : "resume"}" data-id="${m.id}">
+                ${m.active ? "Pause" : "Resume"}
+              </button>
+              <button class="btn danger sm" data-action="delete" data-id="${m.id}">Delete</button>
             </div>
-          </article>
-        `;
-      })
-      .join("");
+          </div>
+          <div class="beat-bar">${pills}</div>
+          <div class="monitor-meta">
+            <span>24h Uptime: <strong>${uptime}</strong></span>
+            <span>Latency: <strong>${ping}</strong></span>
+            <span>Interval: <strong>${m.interval_secs}s</strong></span>
+            <span>${escapeHtml(latest?.msg || "Waiting for first check...")}</span>
+          </div>
+        </article>
+      `;
+    };
+
+    // Group monitors if groups exist; otherwise render flat list
+    if (!state.groups.length) {
+      listEl.innerHTML = state.monitors.map(renderMonitorCard).join("");
+      return;
+    }
+
+    const grouped = new Map();
+    for (const g of state.groups) grouped.set(g.id, { name: g.name, items: [] });
+    const ungrouped = [];
+
+    for (const m of state.monitors) {
+      if (m.group_id && grouped.has(m.group_id)) {
+        grouped.get(m.group_id).items.push(m);
+      } else {
+        ungrouped.push(m);
+      }
+    }
+
+    const sections = [];
+    for (const [, grp] of grouped) {
+      if (!grp.items.length) continue;
+      const upCount = grp.items.filter((m) => state.stats.get(m.id)?.last_status === 1).length;
+      const badgeCls = upCount === grp.items.length ? "pill-up" : "pill-pending";
+      sections.push(`
+        <details open class="group-section">
+          <summary class="group-summary">
+            <span>${escapeHtml(grp.name)}</span>
+            <span class="pill ${badgeCls}">${upCount}/${grp.items.length} UP</span>
+          </summary>
+          <div class="group-body">${grp.items.map(renderMonitorCard).join("")}</div>
+        </details>
+      `);
+    }
+
+    if (ungrouped.length) {
+      const upCount = ungrouped.filter((m) => state.stats.get(m.id)?.last_status === 1).length;
+      sections.push(`
+        <details open class="group-section">
+          <summary class="group-summary">
+            <span>Ungrouped</span>
+            <span class="pill pill-muted">${upCount}/${ungrouped.length} UP</span>
+          </summary>
+          <div class="group-body">${ungrouped.map(renderMonitorCard).join("")}</div>
+        </details>
+      `);
+    }
+
+    listEl.innerHTML = sections.join("");
   }
 
   $("#monitor-list").addEventListener("click", async (e) => {
@@ -420,6 +483,10 @@
       return;
     }
     try {
+      if (action === "reset") {
+        if (!confirm("Reset uptime counter and heartbeat history for this monitor?")) return;
+        await api(`/api/monitors/${id}/reset`, { method: "POST" });
+      }
       if (action === "pause") await api(`/api/monitors/${id}/pause`, { method: "POST" });
       if (action === "resume") await api(`/api/monitors/${id}/resume`, { method: "POST" });
       if (action === "delete") await api(`/api/monitors/${id}`, { method: "DELETE" });
@@ -461,17 +528,35 @@
   let editingMonitorId = null;
   let editingMonitorActive = true;
 
-  const cfAuthToggle = $("#cf-auth-toggle");
+  const cfAuthMode = $("#cf-auth-mode");
   function syncCfAuthFields() {
-    $("#fields-cf-auth").classList.toggle("hidden", !cfAuthToggle.checked);
+    $("#fields-cf-auth").classList.toggle("hidden", cfAuthMode.value !== "custom");
   }
-  cfAuthToggle.addEventListener("change", syncCfAuthFields);
+  cfAuthMode.addEventListener("change", syncCfAuthFields);
+
+  function populateMonitorDropdowns() {
+    const groupSel = $("#monitor-group-select");
+    groupSel.innerHTML =
+      `<option value="">Ungrouped</option>` +
+      state.groups
+        .map((g) => `<option value="${g.id}">${escapeHtml(g.name)}</option>`)
+        .join("");
+
+    cfAuthMode.innerHTML =
+      `<option value="none">None</option>` +
+      state.cfProfiles
+        .map((p) => `<option value="profile:${p.id}">Profile: ${escapeHtml(p.name)}</option>`)
+        .join("") +
+      `<option value="custom">Custom Client ID &amp; Secret</option>`;
+  }
 
   function openAddMonitorModal() {
     editingMonitorId = null;
     editingMonitorActive = true;
+    populateMonitorDropdowns();
     const form = $("#monitor-form");
     form.reset();
+    cfAuthMode.value = "none";
     $("#monitor-modal-title").textContent = "Add Monitor";
     $("#monitor-submit-btn").textContent = "Create Monitor";
     form.elements.cf_access_client_secret.placeholder = "••••••••";
@@ -485,6 +570,7 @@
   function openEditMonitorModal(m) {
     editingMonitorId = m.id;
     editingMonitorActive = Boolean(m.active);
+    populateMonitorDropdowns();
     const form = $("#monitor-form");
     form.reset();
     $("#monitor-modal-title").textContent = "Edit Monitor";
@@ -493,6 +579,7 @@
 
     form.elements.name.value = m.name || "";
     form.elements.monitor_type.value = m.monitor_type || "http";
+    form.elements.group_id.value = m.group_id != null ? String(m.group_id) : "";
     form.elements.url.value = m.url || "";
     form.elements.method.value = m.method || "GET";
     form.elements.accepted_statuscodes.value = m.accepted_statuscodes || "200-299";
@@ -508,9 +595,14 @@
     form.elements.ignore_tls.checked = Boolean(m.ignore_tls);
     form.elements.upside_down.checked = Boolean(m.upside_down);
 
-    const hasCf = Boolean(m.cf_access_client_id);
     const hasSecret = Boolean(m.has_cf_access_secret);
-    cfAuthToggle.checked = hasCf;
+    if (m.cf_profile_id != null) {
+      cfAuthMode.value = `profile:${m.cf_profile_id}`;
+    } else if (m.cf_access_client_id) {
+      cfAuthMode.value = "custom";
+    } else {
+      cfAuthMode.value = "none";
+    }
     form.elements.cf_access_client_id.value = m.cf_access_client_id || "";
     form.elements.cf_access_client_secret.value = "";
     form.elements.cf_access_client_secret.placeholder = hasSecret
@@ -531,10 +623,16 @@
     errEl.classList.add("hidden");
     const fd = new FormData(e.target);
     const portRaw = fd.get("port");
+    const groupRaw = fd.get("group_id");
+    const mode = cfAuthMode.value;
+    const isCustomCf = mode === "custom";
+    const cfProfileId = mode.startsWith("profile:") ? Number(mode.slice(8)) : null;
+
     const payload = {
       name: fd.get("name"),
       active: editingMonitorId ? editingMonitorActive : true,
       monitor_type: fd.get("monitor_type"),
+      group_id: groupRaw ? Number(groupRaw) : null,
       url: fd.get("url") || null,
       hostname: fd.get("hostname") || null,
       port: portRaw ? Number(portRaw) : null,
@@ -549,9 +647,10 @@
       timeout_secs: Number(fd.get("timeout_secs") || 10),
       ignore_tls: fd.get("ignore_tls") === "on",
       upside_down: fd.get("upside_down") === "on",
-      cf_access_client_id: cfAuthToggle.checked ? (fd.get("cf_access_client_id") || null) : null,
-      cf_access_client_secret: cfAuthToggle.checked ? (fd.get("cf_access_client_secret") || null) : null,
-      clear_cf_access_auth: !cfAuthToggle.checked,
+      cf_profile_id: cfProfileId,
+      cf_access_client_id: isCustomCf ? (fd.get("cf_access_client_id") || null) : null,
+      cf_access_client_secret: isCustomCf ? (fd.get("cf_access_client_secret") || null) : null,
+      clear_cf_access_auth: !isCustomCf,
     };
 
     try {
@@ -569,6 +668,120 @@
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
     }
+  });
+
+  // ── Groups Modal ──────────────────────────────────────────────────────
+
+  async function refreshGroupsModal() {
+    $("#group-msg").classList.add("hidden");
+    state.groups = await api("/api/groups");
+    const el = $("#group-list");
+    if (!state.groups.length) {
+      el.innerHTML = `<p class="muted">No groups yet.</p>`;
+      return;
+    }
+    el.innerHTML = state.groups
+      .map(
+        (g) => `
+        <div class="list-item">
+          <strong>${escapeHtml(g.name)}</strong>
+          <button class="btn danger sm" data-del-group="${g.id}">Delete</button>
+        </div>
+      `
+      )
+      .join("");
+  }
+
+  $("#btn-groups").addEventListener("click", async () => {
+    await refreshGroupsModal();
+    $("#dialog-groups").showModal();
+  });
+
+  $("#group-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#group-msg");
+    errEl.classList.add("hidden");
+    const fd = new FormData(e.target);
+    try {
+      await api("/api/groups", {
+        method: "POST",
+        body: JSON.stringify({ name: fd.get("name") }),
+      });
+      e.target.reset();
+      await refreshGroupsModal();
+      renderDashboard();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+
+  $("#group-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-del-group]");
+    if (!btn) return;
+    await api(`/api/groups/${btn.dataset.delGroup}`, { method: "DELETE" });
+    await refreshGroupsModal();
+    await loadDashboard();
+  });
+
+  // ── CF Token Profiles Modal ───────────────────────────────────────────
+
+  async function refreshCfProfilesModal() {
+    $("#cf-profile-msg").classList.add("hidden");
+    state.cfProfiles = await api("/api/cf-profiles");
+    const el = $("#cf-profile-list");
+    if (!state.cfProfiles.length) {
+      el.innerHTML = `<p class="muted">No Cloudflare Access profiles saved yet.</p>`;
+      return;
+    }
+    el.innerHTML = state.cfProfiles
+      .map(
+        (p) => `
+        <div class="list-item">
+          <div>
+            <strong>${escapeHtml(p.name)}</strong>
+            <div class="muted">${escapeHtml(p.client_id)}</div>
+          </div>
+          <button class="btn danger sm" data-del-cf-profile="${p.id}">Delete</button>
+        </div>
+      `
+      )
+      .join("");
+  }
+
+  $("#btn-cf-profiles").addEventListener("click", async () => {
+    await refreshCfProfilesModal();
+    $("#dialog-cf-profiles").showModal();
+  });
+
+  $("#cf-profile-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#cf-profile-msg");
+    errEl.classList.add("hidden");
+    const fd = new FormData(e.target);
+    try {
+      await api("/api/cf-profiles", {
+        method: "POST",
+        body: JSON.stringify({
+          name: fd.get("name"),
+          client_id: fd.get("client_id"),
+          client_secret: fd.get("client_secret"),
+        }),
+      });
+      e.target.reset();
+      await refreshCfProfilesModal();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+
+  $("#cf-profile-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-del-cf-profile]");
+    if (!btn) return;
+    await api(`/api/cf-profiles/${btn.dataset.delCfProfile}`, { method: "DELETE" });
+    await refreshCfProfilesModal();
+    await loadDashboard();
   });
 
   // ── Security & MFA Modal (TOTP + Passkeys) ────────────────────────────

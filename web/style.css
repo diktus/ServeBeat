@@ -133,8 +133,29 @@ body {
 
 .panel-header h2, .panel-header h3 { margin: 0; font-size: 1.05rem; }
 
-.monitor-list { display: flex; flex-direction: column; gap: 0.75rem; }
+.monitor-list { display: flex; flex-direction: column; gap: 0.9rem; }
 .empty-state { padding: 1.5rem 0; text-align: center; }
+
+.group-section {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem 0.9rem;
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.group-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+  font-size: 0.95rem;
+  padding-bottom: 0.5rem;
+}
+
+.group-summary::-webkit-details-marker { display: none; }
+.group-body { display: flex; flex-direction: column; gap: 0.65rem; margin-top: 0.35rem; }
 
 .monitor-card {
   background: var(--surface-2);

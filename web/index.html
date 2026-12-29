@@ -75,6 +75,8 @@
       </div>
       <div class="topbar-actions">
         <button id="btn-add-monitor" class="btn primary">+ Add Monitor</button>
+        <button id="btn-groups" class="btn secondary">Groups</button>
+        <button id="btn-cf-profiles" class="btn secondary">CF Tokens</button>
         <button id="btn-notifications" class="btn secondary">Notifications</button>
         <button id="btn-security" class="btn secondary">Security &amp; MFA</button>
         <button id="btn-logout" class="btn ghost">Sign Out</button>
@@ -118,7 +120,7 @@
         <h2 id="monitor-modal-title">Add Monitor</h2>
         <button type="button" class="icon-btn" data-close="dialog-monitor" aria-label="Close">&times;</button>
       </div>
-      <div class="grid-2">
+      <div class="grid-3">
         <label>
           <span>Name</span>
           <input name="name" type="text" required placeholder="Production API" />
@@ -132,6 +134,12 @@
             <option value="dns">DNS Record</option>
             <option value="ping">ICMP Ping</option>
             <option value="telnet">Telnet</option>
+          </select>
+        </label>
+        <label>
+          <span>Group</span>
+          <select name="group_id" id="monitor-group-select">
+            <option value="">Ungrouped</option>
           </select>
         </label>
       </div>
@@ -160,9 +168,12 @@
           <input name="keyword" type="text" placeholder="ok" />
         </label>
         <div class="sub-card stack">
-          <label class="check-label">
-            <input type="checkbox" id="cf-auth-toggle" />
-            <span>Cloudflare Access Service Auth (CF-Access-Client-Id / Secret)</span>
+          <label>
+            <span>Cloudflare Access Service Auth</span>
+            <select id="cf-auth-mode">
+              <option value="none">None</option>
+              <option value="custom">Custom Client ID &amp; Secret</option>
+            </select>
           </label>
           <div id="fields-cf-auth" class="grid-2 hidden">
             <label>
@@ -290,6 +301,52 @@
       </section>
 
       <p id="security-msg" class="info-msg hidden"></p>
+    </div>
+  </dialog>
+
+  <!-- Groups Dialog -->
+  <dialog id="dialog-groups" class="modal">
+    <div class="stack">
+      <div class="modal-header">
+        <h2>Monitor Groups</h2>
+        <button type="button" class="icon-btn" data-close="dialog-groups" aria-label="Close">&times;</button>
+      </div>
+      <form id="group-form" class="inline-form">
+        <input name="name" type="text" required placeholder="Group name (e.g. Production, Cloudflare)" />
+        <button type="submit" class="btn primary">Add Group</button>
+      </form>
+      <p id="group-msg" class="error-msg hidden"></p>
+      <div id="group-list" class="stack"></div>
+    </div>
+  </dialog>
+
+  <!-- Cloudflare Access Token Profiles Dialog -->
+  <dialog id="dialog-cf-profiles" class="modal">
+    <div class="stack">
+      <div class="modal-header">
+        <h2>Cloudflare Access Token Profiles</h2>
+        <button type="button" class="icon-btn" data-close="dialog-cf-profiles" aria-label="Close">&times;</button>
+      </div>
+      <p class="muted">Save reusable Cloudflare Zero Trust Service Tokens and assign them to any HTTP monitor.</p>
+      <form id="cf-profile-form" class="stack">
+        <label>
+          <span>Profile Name</span>
+          <input name="name" type="text" required placeholder="JogjaCloud Workers" />
+        </label>
+        <div class="grid-2">
+          <label>
+            <span>CF-Access-Client-Id</span>
+            <input name="client_id" type="text" required autocomplete="off" placeholder="xxxx.access" />
+          </label>
+          <label>
+            <span>CF-Access-Client-Secret</span>
+            <input name="client_secret" type="password" required autocomplete="new-password" placeholder="••••••••" />
+          </label>
+        </div>
+        <button type="submit" class="btn primary">Save CF Profile</button>
+      </form>
+      <p id="cf-profile-msg" class="error-msg hidden"></p>
+      <div id="cf-profile-list" class="stack"></div>
     </div>
   </dialog>
 

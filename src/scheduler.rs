@@ -59,7 +59,16 @@ impl Scheduler {
                 .map(|h| HeartbeatStatus::from_i32(h.status));
 
             loop {
-                let result = checkers::run_check(&monitor).await;
+                // If monitor links a reusable CF Access profile, resolve its credentials
+                let mut effective_monitor = monitor.clone();
+                if let Some(profile_id) = monitor.cf_profile_id {
+                    if let Ok(Some(profile)) = db.get_cf_profile(profile_id).await {
+                        effective_monitor.cf_access_client_id = Some(profile.client_id);
+                        effective_monitor.cf_access_client_secret = Some(profile.client_secret);
+                    }
+                }
+
+                let result = checkers::run_check(&effective_monitor).await;
 
                 let status = if result.is_up {
                     down_count = 0;

@@ -60,6 +60,8 @@ pub struct Monitor {
     pub cf_access_client_id: Option<String>,
     #[serde(skip_serializing)]
     pub cf_access_client_secret: Option<String>,
+    pub group_id: Option<i64>,
+    pub cf_profile_id: Option<i64>,
     pub created_at: String,
 }
 
@@ -116,6 +118,8 @@ pub struct CreateMonitorRequest {
     pub cf_access_client_secret: Option<String>,
     #[serde(default)]
     pub clear_cf_access_auth: bool,
+    pub group_id: Option<i64>,
+    pub cf_profile_id: Option<i64>,
 }
 
 fn default_true() -> bool {
@@ -232,6 +236,35 @@ pub struct PasskeyRecord {
     pub passkey_json: String,
     pub created_at: String,
     pub last_used_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct MonitorGroup {
+    pub id: i64,
+    pub name: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateGroupRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct CfProfile {
+    pub id: i64,
+    pub name: String,
+    pub client_id: String,
+    #[serde(skip_serializing)]
+    pub client_secret: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateCfProfileRequest {
+    pub name: String,
+    pub client_id: String,
+    pub client_secret: String,
 }
 
 #[derive(Debug, Clone, Serialize)]

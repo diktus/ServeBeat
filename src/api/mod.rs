@@ -15,7 +15,10 @@ use tower_http::trace::TraceLayer;
 
 use crate::auth::{self, AuthService, AuthUser};
 use crate::db::Database;
-use crate::models::{CreateMonitorRequest, CreateNotificationRequest, LiveEvent};
+use crate::models::{
+    CreateCfProfileRequest, CreateGroupRequest, CreateMonitorRequest, CreateNotificationRequest,
+    LiveEvent,
+};
 use crate::scheduler::Scheduler;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -76,8 +79,16 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/monitors/{id}/pause", post(pause_monitor))
         .route("/api/monitors/{id}/resume", post(resume_monitor))
+        .route("/api/monitors/{id}/reset", post(reset_monitor))
         .route("/api/monitors/{id}/heartbeats", get(list_heartbeats))
         .route("/api/monitors/{id}/stats", get(monitor_stats))
+        .route("/api/groups", get(list_groups).post(create_group))
+        .route("/api/groups/{id}", delete(delete_group))
+        .route(
+            "/api/cf-profiles",
+            get(list_cf_profiles).post(create_cf_profile),
+        )
+        .route("/api/cf-profiles/{id}", delete(delete_cf_profile))
         .route(
             "/api/notifications",
             get(list_notifications).post(create_notification),
@@ -240,6 +251,133 @@ async fn resume_monitor(
         Ok(None) => (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "Monitor not found" })),
+        )
+            .into_response(),
+        Err(err) => internal_err(err),
+    }
+}
+
+async fn reset_monitor(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    let monitor = match state.db.get_monitor(id).await {
+        Ok(Some(m)) => m,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "Monitor not found" })),
+            )
+                .into_response();
+        }
+        Err(err) => return internal_err(err),
+    };
+
+    match state.db.reset_monitor_heartbeats(id).await {
+        Ok(deleted) => {
+            if monitor.active {
+                state.scheduler.start_monitor(monitor).await;
+            }
+            (StatusCode::OK, Json(json!({ "ok": true, "deleted_heartbeats": deleted }))).into_response()
+        }
+        Err(err) => internal_err(err),
+    }
+}
+
+async fn list_groups(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    match state.db.list_groups().await {
+        Ok(list) => (StatusCode::OK, Json(json!(list))).into_response(),
+        Err(err) => internal_err(err),
+    }
+}
+
+async fn create_group(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Json(req): Json<CreateGroupRequest>,
+) -> impl IntoResponse {
+    if req.name.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Group name is required" })),
+        )
+            .into_response();
+    }
+    match state.db.create_group(&req).await {
+        Ok(group) => (StatusCode::CREATED, Json(json!(group))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn delete_group(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match state.db.delete_group(id).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Group not found" })),
+        )
+            .into_response(),
+        Err(err) => internal_err(err),
+    }
+}
+
+async fn list_cf_profiles(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    match state.db.list_cf_profiles().await {
+        Ok(list) => (StatusCode::OK, Json(json!(list))).into_response(),
+        Err(err) => internal_err(err),
+    }
+}
+
+async fn create_cf_profile(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Json(req): Json<CreateCfProfileRequest>,
+) -> impl IntoResponse {
+    if req.name.trim().is_empty()
+        || req.client_id.trim().is_empty()
+        || req.client_secret.trim().is_empty()
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Name, Client ID, and Client Secret are required" })),
+        )
+            .into_response();
+    }
+    match state.db.create_cf_profile(&req).await {
+        Ok(profile) => (StatusCode::CREATED, Json(json!(profile))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn delete_cf_profile(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match state.db.delete_cf_profile(id).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "CF Profile not found" })),
         )
             .into_response(),
         Err(err) => internal_err(err),

@@ -3,8 +3,9 @@ use chrono::{Duration, Utc};
 use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
 
 use crate::models::{
-    CreateMonitorRequest, CreateNotificationRequest, Heartbeat, Monitor, Notification,
-    PasskeyRecord, Session, UptimeStats, User,
+    CfProfile, CreateCfProfileRequest, CreateGroupRequest, CreateMonitorRequest,
+    CreateNotificationRequest, Heartbeat, Monitor, MonitorGroup, Notification, PasskeyRecord,
+    Session, UptimeStats, User,
 };
 
 #[derive(Clone)]
@@ -56,8 +57,8 @@ impl Database {
                 dns_record_type, dns_server, expected_value,
                 interval_secs, retry_interval_secs, max_retries, timeout_secs,
                 ignore_tls, upside_down, accepted_statuscodes,
-                cf_access_client_id, cf_access_client_secret
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                cf_access_client_id, cf_access_client_secret, group_id, cf_profile_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&req.name)
@@ -90,6 +91,8 @@ impl Database {
                 .map(str::trim)
                 .filter(|s| !s.is_empty()),
         )
+        .bind(req.group_id)
+        .bind(req.cf_profile_id)
         .execute(&self.pool)
         .await?;
 
@@ -121,7 +124,8 @@ impl Database {
                     method = ?, keyword = ?, dns_record_type = ?, dns_server = ?, expected_value = ?,
                     interval_secs = ?, retry_interval_secs = ?, max_retries = ?, timeout_secs = ?,
                     ignore_tls = ?, upside_down = ?, accepted_statuscodes = ?,
-                    cf_access_client_id = NULL, cf_access_client_secret = NULL
+                    cf_access_client_id = NULL, cf_access_client_secret = NULL,
+                    group_id = ?, cf_profile_id = ?
                 WHERE id = ?
                 "#,
             )
@@ -143,6 +147,8 @@ impl Database {
             .bind(req.ignore_tls)
             .bind(req.upside_down)
             .bind(&req.accepted_statuscodes)
+            .bind(req.group_id)
+            .bind(req.cf_profile_id)
             .bind(id)
             .execute(&self.pool)
             .await?
@@ -155,7 +161,8 @@ impl Database {
                     interval_secs = ?, retry_interval_secs = ?, max_retries = ?, timeout_secs = ?,
                     ignore_tls = ?, upside_down = ?, accepted_statuscodes = ?,
                     cf_access_client_id = ?,
-                    cf_access_client_secret = COALESCE(?, cf_access_client_secret)
+                    cf_access_client_secret = COALESCE(?, cf_access_client_secret),
+                    group_id = ?, cf_profile_id = ?
                 WHERE id = ?
                 "#,
             )
@@ -179,6 +186,8 @@ impl Database {
             .bind(&req.accepted_statuscodes)
             .bind(cf_id)
             .bind(cf_secret)
+            .bind(req.group_id)
+            .bind(req.cf_profile_id)
             .bind(id)
             .execute(&self.pool)
             .await?
@@ -330,6 +339,90 @@ impl Database {
             .execute(&self.pool)
             .await?;
         Ok(res.rows_affected())
+    }
+
+    pub async fn reset_monitor_heartbeats(&self, monitor_id: i64) -> Result<u64> {
+        let res = sqlx::query("DELETE FROM heartbeat WHERE monitor_id = ?")
+            .bind(monitor_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected())
+    }
+
+    // ── Monitor Groups ────────────────────────────────────────────────────
+
+    pub async fn list_groups(&self) -> Result<Vec<MonitorGroup>> {
+        let rows = sqlx::query_as::<_, MonitorGroup>(
+            "SELECT * FROM monitor_group ORDER BY name ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn create_group(&self, req: &CreateGroupRequest) -> Result<MonitorGroup> {
+        let res = sqlx::query("INSERT INTO monitor_group (name) VALUES (?)")
+            .bind(req.name.trim())
+            .execute(&self.pool)
+            .await?;
+        let id = res.last_insert_rowid();
+        let row = sqlx::query_as::<_, MonitorGroup>("SELECT * FROM monitor_group WHERE id = ?")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
+    pub async fn delete_group(&self, id: i64) -> Result<bool> {
+        let res = sqlx::query("DELETE FROM monitor_group WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    // ── Cloudflare Access Token Profiles ──────────────────────────────────
+
+    pub async fn list_cf_profiles(&self) -> Result<Vec<CfProfile>> {
+        let rows = sqlx::query_as::<_, CfProfile>(
+            "SELECT * FROM cf_profile ORDER BY name ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn get_cf_profile(&self, id: i64) -> Result<Option<CfProfile>> {
+        let row = sqlx::query_as::<_, CfProfile>("SELECT * FROM cf_profile WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
+    pub async fn create_cf_profile(&self, req: &CreateCfProfileRequest) -> Result<CfProfile> {
+        let res = sqlx::query(
+            "INSERT INTO cf_profile (name, client_id, client_secret) VALUES (?, ?, ?)",
+        )
+        .bind(req.name.trim())
+        .bind(req.client_id.trim())
+        .bind(req.client_secret.trim())
+        .execute(&self.pool)
+        .await?;
+        let id = res.last_insert_rowid();
+        let row = sqlx::query_as::<_, CfProfile>("SELECT * FROM cf_profile WHERE id = ?")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
+    pub async fn delete_cf_profile(&self, id: i64) -> Result<bool> {
+        let res = sqlx::query("DELETE FROM cf_profile WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
     }
 
     // ── Notifications ─────────────────────────────────────────────────────
