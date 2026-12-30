@@ -19,9 +19,11 @@
       ...opts,
     });
     if (res.status === 204) return null;
-    const data = await res.json().catch(() => ({}));
+    const text = await res.text().catch(() => "");
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch (_) {}
     if (!res.ok) {
-      throw new Error(data.error || `HTTP ${res.status}`);
+      throw new Error(data.error || text || `HTTP ${res.status}`);
     }
     return data;
   }
@@ -38,7 +40,10 @@
   }
 
   function bufToB64u(buf) {
-    const bytes = new Uint8Array(buf);
+    if (typeof buf === "string") return buf.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const bytes = ArrayBuffer.isView(buf)
+      ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+      : new Uint8Array(buf);
     let bin = "";
     for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -74,32 +79,51 @@
   }
 
   function serializeAttestation(cred) {
-    if (typeof cred.toJSON === "function") return cred.toJSON();
+    const raw = typeof cred.toJSON === "function" ? cred.toJSON() : null;
+    const transports =
+      (typeof cred.response?.getTransports === "function" && cred.response.getTransports()) ||
+      raw?.response?.transports ||
+      undefined;
     return {
-      id: cred.id,
-      rawId: bufToB64u(cred.rawId),
-      type: cred.type,
+      id: raw?.id || cred.id,
+      rawId: raw?.rawId ? bufToB64u(raw.rawId) : bufToB64u(cred.rawId),
+      type: raw?.type || cred.type || "public-key",
       response: {
-        attestationObject: bufToB64u(cred.response.attestationObject),
-        clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+        attestationObject: raw?.response?.attestationObject
+          ? bufToB64u(raw.response.attestationObject)
+          : bufToB64u(cred.response.attestationObject),
+        clientDataJSON: raw?.response?.clientDataJSON
+          ? bufToB64u(raw.response.clientDataJSON)
+          : bufToB64u(cred.response.clientDataJSON),
+        ...(transports ? { transports } : {}),
       },
-      clientExtensionResults: cred.getClientExtensionResults?.() || {},
     };
   }
 
   function serializeAssertion(cred) {
-    if (typeof cred.toJSON === "function") return cred.toJSON();
+    const raw = typeof cred.toJSON === "function" ? cred.toJSON() : null;
+    const userHandle =
+      raw?.response?.userHandle != null
+        ? bufToB64u(raw.response.userHandle)
+        : cred.response?.userHandle
+          ? bufToB64u(cred.response.userHandle)
+          : null;
     return {
-      id: cred.id,
-      rawId: bufToB64u(cred.rawId),
-      type: cred.type,
+      id: raw?.id || cred.id,
+      rawId: raw?.rawId ? bufToB64u(raw.rawId) : bufToB64u(cred.rawId),
+      type: raw?.type || cred.type || "public-key",
       response: {
-        authenticatorData: bufToB64u(cred.response.authenticatorData),
-        clientDataJSON: bufToB64u(cred.response.clientDataJSON),
-        signature: bufToB64u(cred.response.signature),
-        userHandle: cred.response.userHandle ? bufToB64u(cred.response.userHandle) : null,
+        authenticatorData: raw?.response?.authenticatorData
+          ? bufToB64u(raw.response.authenticatorData)
+          : bufToB64u(cred.response.authenticatorData),
+        clientDataJSON: raw?.response?.clientDataJSON
+          ? bufToB64u(raw.response.clientDataJSON)
+          : bufToB64u(cred.response.clientDataJSON),
+        signature: raw?.response?.signature
+          ? bufToB64u(raw.response.signature)
+          : bufToB64u(cred.response.signature),
+        userHandle,
       },
-      clientExtensionResults: cred.getClientExtensionResults?.() || {},
     };
   }
 
@@ -1398,6 +1422,7 @@
     }
     el.textContent = msg;
     el.className = isError ? "error-msg" : "info-msg";
+    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
   async function refreshSecurityModal() {

@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::{Mutex, RwLock};
 use totp_rs::{Algorithm, Secret, TOTP};
+use tracing::warn;
 use url::Url;
 use uuid::Uuid;
 use webauthn_rs::prelude::*;
@@ -702,18 +703,52 @@ pub async fn passkey_register_start(
     .into_response()
 }
 
-#[derive(Deserialize)]
-pub struct PasskeyRegFinishRequest {
-    pub challenge_id: String,
-    pub credential: RegisterPublicKeyCredential,
-}
-
 pub async fn passkey_register_finish(
     State(state): State<AppState>,
     auth: AuthUser,
-    Json(req): Json<PasskeyRegFinishRequest>,
+    Json(raw): Json<serde_json::Value>,
 ) -> impl IntoResponse {
-    let pending = state.auth.pending_reg.lock().await.remove(&req.challenge_id);
+    let Some(challenge_id) = raw.get("challenge_id").and_then(|v| v.as_str()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Missing challenge_id" })),
+        )
+            .into_response();
+    };
+
+    let Some(mut cred_val) = raw.get("credential").cloned() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Missing credential payload" })),
+        )
+            .into_response();
+    };
+
+    // Normalize browser/password-manager quirks (e.g. Bitwarden) before deserializing
+    if let Some(obj) = cred_val.as_object_mut() {
+        if !obj.contains_key("rawId") {
+            if let Some(id) = obj.get("id").cloned() {
+                obj.insert("rawId".to_string(), id);
+            }
+        }
+        // Avoid extension schema mismatches across password managers
+        obj.remove("clientExtensionResults");
+        obj.remove("extensions");
+    }
+
+    let credential: RegisterPublicKeyCredential = match serde_json::from_value(cred_val) {
+        Ok(c) => c,
+        Err(err) => {
+            warn!(error = %err, "Failed to deserialize RegisterPublicKeyCredential");
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("Invalid passkey credential format: {err}") })),
+            )
+                .into_response();
+        }
+    };
+
+    let pending = state.auth.pending_reg.lock().await.remove(challenge_id);
     let Some(pending) = pending else {
         return (
             StatusCode::BAD_REQUEST,
@@ -732,9 +767,10 @@ pub async fn passkey_register_finish(
 
     let passkey = {
         let wa = state.auth.webauthn.read().await;
-        match wa.finish_passkey_registration(&req.credential, &pending.state) {
+        match wa.finish_passkey_registration(&credential, &pending.state) {
             Ok(pk) => pk,
             Err(err) => {
+                warn!(error = %err, "Passkey registration verification failed");
                 return (
                     StatusCode::BAD_REQUEST,
                     Json(json!({ "error": format!("Passkey verification failed: {err}") })),
@@ -860,23 +896,50 @@ pub async fn passkey_login_start(
     .into_response()
 }
 
-#[derive(Deserialize)]
-pub struct PasskeyLoginFinishRequest {
-    pub challenge_id: String,
-    pub credential: PublicKeyCredential,
-}
-
 pub async fn passkey_login_finish(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(req): Json<PasskeyLoginFinishRequest>,
+    Json(raw): Json<serde_json::Value>,
 ) -> impl IntoResponse {
-    let pending = state
-        .auth
-        .pending_auth
-        .lock()
-        .await
-        .remove(&req.challenge_id);
+    let Some(challenge_id) = raw.get("challenge_id").and_then(|v| v.as_str()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Missing challenge_id" })),
+        )
+            .into_response();
+    };
+
+    let Some(mut cred_val) = raw.get("credential").cloned() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Missing credential payload" })),
+        )
+            .into_response();
+    };
+
+    if let Some(obj) = cred_val.as_object_mut() {
+        if !obj.contains_key("rawId") {
+            if let Some(id) = obj.get("id").cloned() {
+                obj.insert("rawId".to_string(), id);
+            }
+        }
+        obj.remove("clientExtensionResults");
+        obj.remove("extensions");
+    }
+
+    let credential: PublicKeyCredential = match serde_json::from_value(cred_val) {
+        Ok(c) => c,
+        Err(err) => {
+            warn!(error = %err, "Failed to deserialize PublicKeyCredential");
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("Invalid passkey assertion format: {err}") })),
+            )
+                .into_response();
+        }
+    };
+
+    let pending = state.auth.pending_auth.lock().await.remove(challenge_id);
     let Some(mut pending) = pending else {
         return (
             StatusCode::BAD_REQUEST,
@@ -895,9 +958,10 @@ pub async fn passkey_login_finish(
 
     let auth_result = {
         let wa = state.auth.webauthn.read().await;
-        match wa.finish_passkey_authentication(&req.credential, &pending.state) {
+        match wa.finish_passkey_authentication(&credential, &pending.state) {
             Ok(res) => res,
             Err(err) => {
+                warn!(error = %err, "Passkey authentication verification failed");
                 return (
                     StatusCode::UNAUTHORIZED,
                     Json(json!({ "error": format!("Passkey authentication failed: {err}") })),
