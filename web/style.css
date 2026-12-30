@@ -344,6 +344,25 @@ dialog.modal {
 dialog.modal.modal-wide {
   width: min(680px, 95vw);
 }
+dialog.modal.modal-xl {
+  width: min(920px, 96vw);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+.report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+.report-table th, .report-table td {
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+.report-table th {
+  color: var(--muted);
+  font-weight: 600;
+}
 .agent-probes {
   margin-top: 0.35rem;
   padding-top: 0.65rem;

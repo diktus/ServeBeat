@@ -1,6 +1,7 @@
 mod checks;
 mod collectors;
 mod config;
+mod updater;
 
 use std::fs;
 use std::path::PathBuf;
@@ -84,6 +85,19 @@ struct RegisterResponse {
     agent_id: String,
     agent_token: String,
     interval_sec: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct PushCommand {
+    action: String,
+    #[serde(default)]
+    target_version: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PushResponse {
+    #[serde(default)]
+    command: Option<PushCommand>,
 }
 
 #[derive(Debug, Serialize)]
@@ -295,6 +309,38 @@ async fn run_daemon(cli: &CliArgs) -> Result<()> {
                     info!("Connection to ServeBeat server restored.");
                 }
                 consecutive_failures = 0;
+
+                if let Ok(body) = resp.json::<PushResponse>().await {
+                    if let Some(cmd) = body.command {
+                        if cmd.action == "self_update" {
+                            let target = if cmd.target_version.trim().is_empty() {
+                                "latest".to_string()
+                            } else {
+                                cmd.target_version.clone()
+                            };
+                            info!(target = %target, "Received remote self_update command from server");
+                            match updater::self_update(&target).await {
+                                Ok(()) => {
+                                    // Exit cleanly so systemd (Restart=always) launches the new binary
+                                    return Ok(());
+                                }
+                                Err(err) => {
+                                    error!(error = %err, "Self-update failed");
+                                    let status_url = format!("{endpoint}/api/agent/update-status");
+                                    let _ = client
+                                        .post(&status_url)
+                                        .bearer_auth(&cfg.server.token)
+                                        .json(&serde_json::json!({
+                                            "status": format!("failed: {err}")
+                                        }))
+                                        .send()
+                                        .await;
+                                }
+                            }
+                        }
+                    }
+                }
+
                 interval_sec
             }
             Ok(resp) if resp.status() == StatusCode::UNAUTHORIZED => {

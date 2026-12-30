@@ -363,6 +363,65 @@ impl Database {
         Ok(res.rows_affected())
     }
 
+    pub async fn monitor_report_stats(
+        &self,
+        monitor_id: i64,
+        since: &str,
+    ) -> Result<(i64, i64, i64, Option<f64>, i64)> {
+        let (total, up, down, avg_ping, incidents): (i64, i64, i64, Option<f64>, i64) =
+            sqlx::query_as(
+                r#"
+                SELECT
+                    COUNT(*),
+                    COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END), 0),
+                    AVG(ping_ms),
+                    COALESCE(SUM(CASE WHEN important = 1 AND status = 0 THEN 1 ELSE 0 END), 0)
+                FROM heartbeat
+                WHERE monitor_id = ? AND created_at >= ? AND status IN (0, 1)
+                "#,
+            )
+            .bind(monitor_id)
+            .bind(since)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok((total, up, down, avg_ping, incidents))
+    }
+
+    pub async fn recent_incidents(
+        &self,
+        since: &str,
+        limit: i64,
+    ) -> Result<Vec<serde_json::Value>> {
+        let rows: Vec<(i64, String, i32, String, String)> = sqlx::query_as(
+            r#"
+            SELECT h.monitor_id, m.name, h.status, h.msg, h.created_at
+            FROM heartbeat h
+            JOIN monitor m ON m.id = h.monitor_id
+            WHERE h.important = 1 AND h.created_at >= ?
+            ORDER BY h.id DESC
+            LIMIT ?
+            "#,
+        )
+        .bind(since)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|(monitor_id, monitor_name, status, msg, created_at)| {
+                serde_json::json!({
+                    "monitor_id": monitor_id,
+                    "monitor_name": monitor_name,
+                    "status": if status == 1 { "UP" } else { "DOWN" },
+                    "msg": msg,
+                    "created_at": created_at,
+                })
+            })
+            .collect())
+    }
+
     // ── Monitor Groups ────────────────────────────────────────────────────
 
     pub async fn list_groups(&self) -> Result<Vec<MonitorGroup>> {
@@ -828,6 +887,48 @@ impl Database {
             .execute(&self.pool)
             .await?;
         Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn queue_agent_update(&self, agent_id: &str, target_version: &str) -> Result<bool> {
+        let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let res = sqlx::query(
+            "UPDATE agent SET pending_update_version = ?, update_status = 'queued', update_updated_at = ? WHERE id = ?",
+        )
+        .bind(target_version)
+        .bind(&now)
+        .bind(agent_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn mark_agent_update_status(
+        &self,
+        agent_id: &str,
+        status: &str,
+        clear_pending: bool,
+    ) -> Result<()> {
+        let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        if clear_pending {
+            sqlx::query(
+                "UPDATE agent SET pending_update_version = NULL, update_status = ?, update_updated_at = ? WHERE id = ?",
+            )
+            .bind(status)
+            .bind(&now)
+            .bind(agent_id)
+            .execute(&self.pool)
+            .await?;
+        } else {
+            sqlx::query(
+                "UPDATE agent SET update_status = ?, update_updated_at = ? WHERE id = ?",
+            )
+            .bind(status)
+            .bind(&now)
+            .bind(agent_id)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(())
     }
 
     pub async fn list_agents(&self) -> Result<Vec<AgentRecord>> {

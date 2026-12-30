@@ -6,6 +6,7 @@ mod config;
 mod db;
 mod models;
 mod notifications;
+mod reports;
 mod scheduler;
 
 use std::net::SocketAddr;

@@ -652,6 +652,10 @@
         `
         : "";
 
+      const updatePill = a.update_status
+        ? `<span class="pill ${a.update_status === "updated" ? "pill-up" : a.update_status.startsWith("failed") ? "pill-down" : "pill-pending"}" title="${escapeHtml(a.update_status)}">Update: ${escapeHtml(a.update_status.slice(0, 28))}</span>`
+        : "";
+
       return `
         <article class="monitor-card">
           <div class="monitor-top">
@@ -660,11 +664,14 @@
               <strong>${escapeHtml(a.hostname)}</strong>
               <span class="pill pill-type">${escapeHtml(a.arch || "linux")}</span>
               <span class="muted">${escapeHtml(a.os || "")} · v${escapeHtml(a.agent_version || "?")}</span>
+              ${updatePill}
             </div>
             <div class="monitor-actions">
               <select class="btn secondary sm" style="padding:0.25rem 0.45rem;" data-agent-group="${escapeHtml(a.id)}" title="Assign Group">
                 ${groupOptions}
               </select>
+              <button class="btn secondary sm" data-manage-apps="${escapeHtml(a.id)}">Baseline Apps</button>
+              <button class="btn secondary sm" data-update-agent="${escapeHtml(a.id)}" title="Trigger remote self-update to latest release">Update</button>
               <button class="btn primary sm" data-add-probe-agent="${escapeHtml(a.id)}" data-agent-host="${escapeHtml(a.hostname)}">+ Add Probe</button>
               <button class="btn danger sm" data-del-agent="${escapeHtml(a.id)}">Revoke</button>
             </div>
@@ -749,7 +756,71 @@
     await loadDashboard();
   });
 
+  let activeAppsAgentId = null;
+
+  function openAgentAppsModal(agentId) {
+    activeAppsAgentId = agentId;
+    const agent = state.agents.find((x) => x.id === agentId);
+    if (!agent) return;
+    $("#agent-apps-title").textContent = `Baseline Apps — ${agent.hostname}`;
+    const entries = Object.entries(agent.known_apps || {});
+    const el = $("#agent-apps-list");
+    if (!entries.length) {
+      el.innerHTML = `<p class="muted">No baseline apps recorded yet.</p>`;
+    } else {
+      el.innerHTML = entries
+        .map(([appName, info]) => {
+          const isDown = info.status === "down";
+          return `
+            <div class="list-item">
+              <div>
+                <span class="pill ${isDown ? "pill-down" : "pill-up"}">${isDown ? "DOWN" : "UP"}</span>
+                <strong style="margin-left:0.4rem;">${escapeHtml(appName)}</strong>
+                <div class="muted">${escapeHtml((info.ports || []).join(" · "))}</div>
+              </div>
+              <button class="btn danger sm" data-modal-forget-app="${escapeHtml(appName)}">Remove</button>
+            </div>
+          `;
+        })
+        .join("");
+    }
+    $("#dialog-agent-apps").showModal();
+  }
+
+  $("#agent-apps-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-modal-forget-app]");
+    if (!btn || !activeAppsAgentId) return;
+    await api(
+      `/api/agents/${encodeURIComponent(activeAppsAgentId)}/apps/${encodeURIComponent(btn.dataset.modalForgetApp)}`,
+      { method: "DELETE" }
+    );
+    await loadDashboard();
+    openAgentAppsModal(activeAppsAgentId);
+  });
+
   $("#agent-list").addEventListener("click", async (e) => {
+    const manageAppsBtn = e.target.closest("button[data-manage-apps]");
+    if (manageAppsBtn) {
+      openAgentAppsModal(manageAppsBtn.dataset.manageApps);
+      return;
+    }
+
+    const updateBtn = e.target.closest("button[data-update-agent]");
+    if (updateBtn) {
+      const agentId = updateBtn.dataset.updateAgent;
+      if (!confirm("Queue remote self-update to latest version for this agent?")) return;
+      try {
+        await api(`/api/agents/${encodeURIComponent(agentId)}/update`, {
+          method: "POST",
+          body: JSON.stringify({ version: "latest" }),
+        });
+        await loadDashboard();
+      } catch (err) {
+        alert(err.message);
+      }
+      return;
+    }
+
     const forgetBtn = e.target.closest("button[data-forget-agent]");
     if (forgetBtn) {
       const agentId = forgetBtn.dataset.forgetAgent;
@@ -1471,6 +1542,101 @@
       showSecurityMsg(err.message, true);
     }
   });
+
+  // ── Reports Modal ─────────────────────────────────────────────────────
+
+  async function loadReport() {
+    const hours = $("#report-hours").value || "24";
+    $("#btn-report-csv").href = `/api/reports/export.csv?hours=${encodeURIComponent(hours)}`;
+    const el = $("#report-content");
+    el.innerHTML = `<p class="muted">Generating report...</p>`;
+    try {
+      const data = await api(`/api/reports/summary?hours=${encodeURIComponent(hours)}`);
+      const s = data.summary;
+      const monRows = (data.monitors || [])
+        .map(
+          (m) => `
+          <tr>
+            <td><strong>${escapeHtml(m.name)}</strong></td>
+            <td><span class="pill pill-type">${escapeHtml(m.monitor_type)}</span></td>
+            <td>${escapeHtml(m.group || "—")}</td>
+            <td class="${m.uptime_percent >= 99 ? "text-up" : "text-down"}"><strong>${m.uptime_percent.toFixed(2)}%</strong></td>
+            <td>${m.up_checks}/${m.total_checks}</td>
+            <td>${m.incidents}</td>
+            <td>${m.avg_ping_ms != null ? `${m.avg_ping_ms} ms` : "—"}</td>
+          </tr>`
+        )
+        .join("");
+
+      const agRows = (data.agents || [])
+        .map(
+          (a) => `
+          <tr>
+            <td><strong>${escapeHtml(a.hostname)}</strong></td>
+            <td>${escapeHtml(a.group || "—")}</td>
+            <td><span class="pill ${a.online ? "pill-up" : "pill-down"}">${a.online ? "ONLINE" : "OFFLINE"}</span></td>
+            <td>v${escapeHtml(a.agent_version || "?")}</td>
+            <td>${a.cpu_percent != null ? `${a.cpu_percent}%` : "—"}</td>
+            <td>${a.ram_total_bytes ? `${formatBytes(a.ram_used_bytes)} / ${formatBytes(a.ram_total_bytes)}` : "—"}</td>
+            <td>${(a.down_apps || []).length ? `<span class="text-down">${escapeHtml(a.down_apps.join(", "))}</span>` : "All OK"}</td>
+          </tr>`
+        )
+        .join("");
+
+      const incRows = (data.incidents || [])
+        .slice(0, 20)
+        .map(
+          (inc) => `
+          <tr>
+            <td>${escapeHtml(inc.created_at)}</td>
+            <td><strong>${escapeHtml(inc.monitor_name)}</strong></td>
+            <td><span class="pill ${inc.status === "UP" ? "pill-up" : "pill-down"}">${escapeHtml(inc.status)}</span></td>
+            <td>${escapeHtml(inc.msg)}</td>
+          </tr>`
+        )
+        .join("");
+
+      el.innerHTML = `
+        <div class="stats-grid">
+          <div class="stat-card"><span class="stat-label">Overall Uptime (${hours}h)</span><strong class="stat-value ${s.overall_uptime_percent >= 99 ? "text-up" : "text-down"}">${s.overall_uptime_percent.toFixed(2)}%</strong></div>
+          <div class="stat-card"><span class="stat-label">Total Checks</span><strong class="stat-value">${s.total_checks}</strong></div>
+          <div class="stat-card"><span class="stat-label">Down Incidents</span><strong class="stat-value ${s.total_incidents ? "text-down" : "text-up"}">${s.total_incidents}</strong></div>
+          <div class="stat-card"><span class="stat-label">Online Agents</span><strong class="stat-value">${s.online_agents}/${s.total_agents}</strong></div>
+        </div>
+        <div class="sub-card stack">
+          <h3>Monitors SLA</h3>
+          <table class="report-table">
+            <thead><tr><th>Name</th><th>Type</th><th>Group</th><th>Uptime</th><th>Checks</th><th>Incidents</th><th>Avg Ping</th></tr></thead>
+            <tbody>${monRows || `<tr><td colspan="7" class="muted">No monitors.</td></tr>`}</tbody>
+          </table>
+        </div>
+        <div class="sub-card stack">
+          <h3>Host Agents</h3>
+          <table class="report-table">
+            <thead><tr><th>Host</th><th>Group</th><th>Status</th><th>Version</th><th>CPU</th><th>RAM</th><th>Down Apps</th></tr></thead>
+            <tbody>${agRows || `<tr><td colspan="7" class="muted">No agents.</td></tr>`}</tbody>
+          </table>
+        </div>
+        <div class="sub-card stack">
+          <h3>Recent State Transitions</h3>
+          <table class="report-table">
+            <thead><tr><th>Time (UTC)</th><th>Monitor</th><th>Status</th><th>Message</th></tr></thead>
+            <tbody>${incRows || `<tr><td colspan="4" class="muted">No incidents in this period.</td></tr>`}</tbody>
+          </table>
+        </div>
+      `;
+    } catch (err) {
+      el.innerHTML = `<p class="error-msg">${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  $("#btn-reports").addEventListener("click", async () => {
+    $("#dialog-reports").showModal();
+    await loadReport();
+  });
+  $("#btn-report-refresh").addEventListener("click", loadReport);
+  $("#report-hours").addEventListener("change", loadReport);
+  $("#btn-report-print").addEventListener("click", () => window.print());
 
   // ── Notifications Modal (AWS SES SMTP + Webhook) ──────────────────────
 

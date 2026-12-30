@@ -363,11 +363,77 @@ pub async fn push_agent_metrics(
         });
     }
 
+    // If agent was updating and just pushed a new version, mark updated!
+    if agent.update_status.as_deref() == Some("updating") && version != agent.agent_version {
+        let _ = state
+            .db
+            .mark_agent_update_status(&agent.id, "updated", true)
+            .await;
+    }
+
+    // Check if there is a queued remote self-update command for this agent
+    let command = if let Some(target_ver) = agent
+        .pending_update_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let _ = state
+            .db
+            .mark_agent_update_status(&agent.id, "updating", true)
+            .await;
+        Some(json!({
+            "action": "self_update",
+            "target_version": target_ver,
+        }))
+    } else {
+        None
+    };
+
     let _ = state.events_tx.send(LiveEvent::AgentUpdate(json!({
         "agent_id": agent.id,
         "hostname": agent.hostname,
     })));
 
+    if let Some(cmd) = command {
+        (StatusCode::OK, Json(json!({ "ok": true, "command": cmd }))).into_response()
+    } else {
+        (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AgentUpdateStatusRequest {
+    pub status: String,
+}
+
+pub async fn report_agent_update_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<AgentUpdateStatusRequest>,
+) -> impl IntoResponse {
+    let Some(token) = extract_bearer(&headers) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Missing Authorization: Bearer <agent_token>" })),
+        )
+            .into_response();
+    };
+    let Some(agent) = state.db.get_agent_by_token(&token).await.ok().flatten() else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Invalid or revoked agent token" })),
+        )
+            .into_response();
+    };
+    let _ = state
+        .db
+        .mark_agent_update_status(&agent.id, req.status.trim(), true)
+        .await;
+    let _ = state.events_tx.send(LiveEvent::AgentUpdate(json!({
+        "agent_id": agent.id,
+        "hostname": agent.hostname,
+    })));
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
 }
 
@@ -412,6 +478,9 @@ pub async fn list_agents(
                         "last_seen_at": a.last_seen_at,
                         "latest_payload": latest_payload,
                         "known_apps": known_apps,
+                        "pending_update_version": a.pending_update_version,
+                        "update_status": a.update_status,
+                        "update_updated_at": a.update_updated_at,
                         "created_at": a.created_at,
                     })
                 })
@@ -472,6 +541,43 @@ pub async fn forget_agent_app(
 
     match state.db.update_agent_known_apps(&id, &updated).await {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct TriggerAgentUpdateRequest {
+    #[serde(default = "default_latest")]
+    pub version: String,
+}
+
+fn default_latest() -> String {
+    "latest".to_string()
+}
+
+pub async fn trigger_agent_update(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<TriggerAgentUpdateRequest>,
+) -> impl IntoResponse {
+    let ver = req.version.trim();
+    let target = if ver.is_empty() { "latest" } else { ver };
+    match state.db.queue_agent_update(&id, target).await {
+        Ok(true) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "target_version": target, "status": "queued" })),
+        )
+            .into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Agent not found" })),
+        )
+            .into_response(),
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": err.to_string() })),

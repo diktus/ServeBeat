@@ -21,6 +21,7 @@ use crate::models::{
     LiveEvent,
 };
 use crate::notifications::{self, AlertMessage};
+use crate::reports;
 use crate::scheduler::Scheduler;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -75,15 +76,25 @@ pub fn router(state: AppState) -> Router {
         // Agent Push & Registration (Bearer Auth)
         .route("/api/agent/register", post(agents::register_agent))
         .route("/api/agent/push", post(agents::push_agent_metrics))
+        .route(
+            "/api/agent/update-status",
+            post(agents::report_agent_update_status),
+        )
         // Protected Monitoring API & WebSocket
         .route("/ws", get(ws_handler))
         .route("/api/agents", get(agents::list_agents))
         .route("/api/agents/{id}", delete(agents::delete_agent))
         .route("/api/agents/{id}/group", put(agents::set_agent_group))
         .route(
+            "/api/agents/{id}/update",
+            post(agents::trigger_agent_update),
+        )
+        .route(
             "/api/agents/{id}/apps/{app}",
             delete(agents::forget_agent_app),
         )
+        .route("/api/reports/summary", get(reports::report_summary))
+        .route("/api/reports/export.csv", get(reports::report_export_csv))
         .route(
             "/api/agent-tokens",
             get(agents::list_agent_tokens).post(agents::create_agent_token),

@@ -75,6 +75,7 @@
       </div>
       <div class="topbar-actions">
         <button id="btn-add-monitor" class="btn primary">+ Add Monitor</button>
+        <button id="btn-reports" class="btn secondary">Reports</button>
         <button id="btn-agents" class="btn secondary">Agents</button>
         <button id="btn-groups" class="btn secondary">Groups</button>
         <button id="btn-cf-profiles" class="btn secondary">CF Tokens</button>
@@ -296,6 +297,45 @@
       </form>
       <p id="cf-profile-msg" class="error-msg hidden"></p>
       <div id="cf-profile-list" class="stack"></div>
+    </div>
+  </dialog>
+
+  <!-- Manage Agent Baseline Apps Dialog -->
+  <dialog id="dialog-agent-apps" class="modal">
+    <div class="stack">
+      <div class="modal-header">
+        <h2 id="agent-apps-title">Baseline Listening Apps</h2>
+        <button type="button" class="icon-btn" data-close="dialog-agent-apps" aria-label="Close">&times;</button>
+      </div>
+      <p class="muted">Apps automatically enter the baseline when detected listening. Remove apps that are no longer hosted on this server.</p>
+      <div id="agent-apps-list" class="stack"></div>
+    </div>
+  </dialog>
+
+  <!-- Reports Dialog -->
+  <dialog id="dialog-reports" class="modal modal-xl">
+    <div class="stack">
+      <div class="modal-header">
+        <h2>Uptime &amp; Infrastructure Report</h2>
+        <button type="button" class="icon-btn" data-close="dialog-reports" aria-label="Close">&times;</button>
+      </div>
+      <div class="monitor-top">
+        <div class="inline-form">
+          <select id="report-hours">
+            <option value="24">Last 24 Hours</option>
+            <option value="168">Last 7 Days</option>
+            <option value="720">Last 30 Days</option>
+          </select>
+          <button type="button" id="btn-report-refresh" class="btn secondary">Refresh</button>
+        </div>
+        <div class="monitor-actions">
+          <a id="btn-report-csv" class="btn secondary" href="/api/reports/export.csv?hours=24" download>Download CSV</a>
+          <button type="button" id="btn-report-print" class="btn primary">Print / PDF</button>
+        </div>
+      </div>
+      <div id="report-content" class="stack">
+        <p class="muted">Loading report...</p>
+      </div>
     </div>
   </dialog>
 

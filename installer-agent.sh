@@ -3,7 +3,8 @@ set -euo pipefail
 
 REPO="${SERVEBEAT_REPO:-diktus/ServeBeat}"
 VERSION="${SERVEBEAT_VERSION:-latest}"
-INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
+INSTALL_DIR="${INSTALL_DIR:-/opt/servebeat}"
+BIN_SYMLINK="/usr/local/bin/servebeat-agent"
 CONFIG_DIR="${CONFIG_DIR:-/etc/servebeat}"
 CONFIG_FILE="${CONFIG_DIR}/agent.toml"
 SERVICE_USER="${SERVICE_USER:-servebeat}"
@@ -109,14 +110,15 @@ if download "$CHECKSUM_URL" "${TMP_DIR}/checksums.txt" 2>/dev/null; then
   fi
 fi
 
-chmod +x "${TMP_DIR}/${ASSET_NAME}"
-$SUDO install -d "$INSTALL_DIR"
-$SUDO install -m 0755 "${TMP_DIR}/${ASSET_NAME}" "${INSTALL_DIR}/servebeat-agent"
-info "Installed static binary to ${INSTALL_DIR}/servebeat-agent"
-
 if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
   $SUDO useradd --system --no-create-home --shell /usr/sbin/nologin "$SERVICE_USER"
 fi
+
+chmod +x "${TMP_DIR}/${ASSET_NAME}"
+$SUDO install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0755 "$INSTALL_DIR"
+$SUDO install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0755 "${TMP_DIR}/${ASSET_NAME}" "${INSTALL_DIR}/servebeat-agent"
+$SUDO ln -sf "${INSTALL_DIR}/servebeat-agent" "$BIN_SYMLINK"
+info "Installed static binary to ${INSTALL_DIR}/servebeat-agent (symlinked to ${BIN_SYMLINK})"
 
 $SUDO install -d -m 0755 "$CONFIG_DIR"
 
