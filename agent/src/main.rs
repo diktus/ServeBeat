@@ -103,6 +103,7 @@ struct PushResponse {
 #[derive(Debug, Serialize)]
 struct PushPayload {
     agent_version: String,
+    hostname: String,
     timestamp: u64,
     uptime_sec: u64,
     system: SystemMetrics,
@@ -243,6 +244,7 @@ async fn run_dry_run(cli: &CliArgs) -> Result<()> {
     let checks = checks::run_checks(&cfg.checks).await;
     let payload = PushPayload {
         agent_version: AGENT_VERSION.to_string(),
+        hostname: System::host_name().unwrap_or_else(|| "unknown".to_string()),
         timestamp: now_unix_secs(),
         uptime_sec,
         system,
@@ -291,6 +293,7 @@ async fn run_daemon(cli: &CliArgs) -> Result<()> {
 
         let payload = PushPayload {
             agent_version: AGENT_VERSION.to_string(),
+            hostname: System::host_name().unwrap_or_else(|| "unknown".to_string()),
             timestamp: now_unix_secs(),
             uptime_sec,
             system,

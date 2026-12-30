@@ -339,12 +339,18 @@ pub async fn push_agent_metrics(
         .get("agent_version")
         .and_then(|v| v.as_str())
         .unwrap_or(&agent.agent_version);
+    let hostname = payload
+        .get("hostname")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&agent.hostname);
     let payload_str = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
     let known_apps_str = serde_json::to_string(&known_apps).unwrap_or_else(|_| "{}".to_string());
 
     if let Err(err) = state
         .db
-        .update_agent_push(&agent.id, version, &payload_str, &known_apps_str)
+        .update_agent_push(&agent.id, hostname, version, &payload_str, &known_apps_str)
         .await
     {
         return (

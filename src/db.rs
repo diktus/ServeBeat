@@ -849,14 +849,16 @@ impl Database {
     pub async fn update_agent_push(
         &self,
         agent_id: &str,
+        hostname: &str,
         agent_version: &str,
         payload_json: &str,
         known_apps_json: &str,
     ) -> Result<()> {
         let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
         sqlx::query(
-            "UPDATE agent SET agent_version = ?, last_seen_at = ?, last_payload_json = ?, known_apps_json = ? WHERE id = ?",
+            "UPDATE agent SET hostname = ?, agent_version = ?, last_seen_at = ?, last_payload_json = ?, known_apps_json = ? WHERE id = ?",
         )
+        .bind(hostname)
         .bind(agent_version)
         .bind(&now)
         .bind(payload_json)
