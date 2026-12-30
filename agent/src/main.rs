@@ -176,9 +176,14 @@ async fn run_register(cli: &CliArgs) -> Result<()> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow!("--enroll-token is required with --register"))?;
 
+    let hostname = System::host_name().unwrap_or_else(|| "unknown".to_string());
+    // Combine /etc/machine-id with hostname so cloned VMs / Armbian images with
+    // identical /etc/machine-id do not overwrite each other on the server.
+    let machine_id = format!("{}:{}", read_machine_id(), hostname);
+
     let req_body = RegisterRequest {
-        machine_id: read_machine_id(),
-        hostname: System::host_name().unwrap_or_else(|| "unknown".to_string()),
+        machine_id,
+        hostname,
         os: System::long_os_version().unwrap_or_else(|| std::env::consts::OS.to_string()),
         kernel: System::kernel_version().unwrap_or_else(|| "unknown".to_string()),
         arch: std::env::consts::ARCH.to_string(),

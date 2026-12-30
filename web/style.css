@@ -191,7 +191,15 @@ body {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.76rem;
   color: var(--text);
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .app-shell { padding: 0.85rem; }
+  .monitor-card { padding: 0.85rem; }
+  .monitor-actions { width: 100%; }
+  .monitor-actions > * { flex: 0 1 auto; }
 }
 
 .monitor-card {
@@ -202,6 +210,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .monitor-top {
@@ -220,7 +230,13 @@ body {
 }
 
 .monitor-title strong { font-size: 1rem; }
-.monitor-actions { display: flex; gap: 0.4rem; }
+.monitor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 100%;
+}
 
 .monitor-meta {
   display: flex;
