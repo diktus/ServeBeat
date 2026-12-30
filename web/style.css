@@ -341,6 +341,26 @@ dialog.modal {
   border-radius: var(--radius);
   padding: 1.35rem;
 }
+dialog.modal.modal-wide {
+  width: min(680px, 95vw);
+}
+.agent-probes {
+  margin-top: 0.35rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.probe-item {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 0.6rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
 dialog.modal::backdrop {
   background: rgba(0, 0, 0, 0.65);
   backdrop-filter: blur(2px);

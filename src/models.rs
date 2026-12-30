@@ -62,6 +62,7 @@ pub struct Monitor {
     pub cf_access_client_secret: Option<String>,
     pub group_id: Option<i64>,
     pub cf_profile_id: Option<i64>,
+    pub agent_id: Option<String>,
     pub created_at: String,
 }
 
@@ -120,6 +121,7 @@ pub struct CreateMonitorRequest {
     pub clear_cf_access_auth: bool,
     pub group_id: Option<i64>,
     pub cf_profile_id: Option<i64>,
+    pub agent_id: Option<String>,
 }
 
 fn default_true() -> bool {

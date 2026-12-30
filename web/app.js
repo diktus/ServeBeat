@@ -317,6 +317,7 @@
           const st = await api(`/api/monitors/${hb.monitor_id}/stats`).catch(() => null);
           if (st) state.stats.set(hb.monitor_id, st);
           renderDashboard();
+          renderAgents();
         } else if (msg.event === "agent_update") {
           const agents = await api("/api/agents").catch(() => null);
           if (agents) {
@@ -371,8 +372,9 @@
       : "—";
 
     const listEl = $("#monitor-list");
-    if (!state.monitors.length) {
-      listEl.innerHTML = `<p class="muted empty-state">No monitors yet. Click "+ Add Monitor" to start tracking services.</p>`;
+    const standaloneMonitors = state.monitors.filter((m) => !m.agent_id);
+    if (!standaloneMonitors.length) {
+      listEl.innerHTML = `<p class="muted empty-state">No standalone monitors yet. Click "+ Add Monitor" or attach probes to a Host Agent below.</p>`;
       return;
     }
 
@@ -434,7 +436,7 @@
 
     // Group monitors if groups exist; otherwise render flat list
     if (!state.groups.length) {
-      listEl.innerHTML = state.monitors.map(renderMonitorCard).join("");
+      listEl.innerHTML = standaloneMonitors.map(renderMonitorCard).join("");
       return;
     }
 
@@ -442,7 +444,7 @@
     for (const g of state.groups) grouped.set(g.id, { name: g.name, items: [] });
     const ungrouped = [];
 
-    for (const m of state.monitors) {
+    for (const m of standaloneMonitors) {
       if (m.group_id && grouped.has(m.group_id)) {
         grouped.get(m.group_id).items.push(m);
       } else {
@@ -581,6 +583,67 @@
           `;
         }
 
+        const agentProbes = state.monitors.filter((m) => m.agent_id === a.id);
+        const profileMap = new Map(state.cfProfiles.map((pr) => [pr.id, pr]));
+        const probesBlock = agentProbes.length
+          ? `
+            <div class="agent-probes">
+              <span class="muted" style="font-size:0.8rem;font-weight:600;">Active Probes (${agentProbes.length})</span>
+              ${agentProbes
+                .map((m) => {
+                  const hbs = state.heartbeats.get(m.id) || [];
+                  const latest = hbs[0];
+                  const st = state.stats.get(m.id);
+                  const sInfo = m.active ? statusInfo(latest?.status) : { label: "PAUSED", cls: "pill-muted" };
+                  const uptime = st ? `${st.uptime_24h.toFixed(1)}%` : "—";
+                  const ping = latest?.ping_ms != null ? `${latest.ping_ms} ms` : "—";
+                  const cfBadge = m.cf_profile_id && profileMap.has(m.cf_profile_id)
+                    ? `<span class="pill pill-pending">CF: ${escapeHtml(profileMap.get(m.cf_profile_id).name)}</span>`
+                    : m.cf_access_client_id
+                      ? `<span class="pill pill-pending">CF Access</span>`
+                      : "";
+                  const ordered = [...hbs].reverse();
+                  const pills = Array.from({ length: 16 }, (_, idx) => {
+                    const offset = 16 - ordered.length;
+                    const hb = idx >= offset ? ordered[idx - offset] : null;
+                    if (!hb) return `<span class="beat-pill"></span>`;
+                    const cls = hb.status === 1 ? "up" : hb.status === 2 ? "pending" : "down";
+                    const title = `${statusInfo(hb.status).label} (${hb.ping_ms ?? "-"} ms) — ${hb.msg}`;
+                    return `<span class="beat-pill ${cls}" title="${escapeHtml(title)}"></span>`;
+                  }).join("");
+                  return `
+                    <div class="probe-item">
+                      <div class="monitor-top">
+                        <div class="monitor-title">
+                          <span class="pill ${sInfo.cls}">${sInfo.label}</span>
+                          <strong>${escapeHtml(m.name)}</strong>
+                          <span class="pill pill-type">${escapeHtml(m.monitor_type)}</span>
+                          ${cfBadge}
+                          <span class="muted">${escapeHtml(formatTarget(m))}</span>
+                        </div>
+                        <div class="monitor-actions">
+                          <button class="btn secondary sm" data-action="edit" data-id="${m.id}">Edit</button>
+                          <button class="btn secondary sm" data-action="reset" data-id="${m.id}">Reset</button>
+                          <button class="btn secondary sm" data-action="${m.active ? "pause" : "resume"}" data-id="${m.id}">
+                            ${m.active ? "Pause" : "Resume"}
+                          </button>
+                          <button class="btn danger sm" data-action="delete" data-id="${m.id}">Delete</button>
+                        </div>
+                      </div>
+                      <div class="beat-bar">${pills}</div>
+                      <div class="monitor-meta">
+                        <span>24h: <strong>${uptime}</strong></span>
+                        <span>Ping: <strong>${ping}</strong></span>
+                        <span>${escapeHtml(latest?.msg || "Waiting...")}</span>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          `
+          : "";
+
         return `
           <article class="monitor-card">
             <div class="monitor-top">
@@ -591,6 +654,7 @@
                 <span class="muted">${escapeHtml(a.os || "")} · v${escapeHtml(a.agent_version || "?")}</span>
               </div>
               <div class="monitor-actions">
+                <button class="btn primary sm" data-add-probe-agent="${escapeHtml(a.id)}" data-agent-host="${escapeHtml(a.hostname)}">+ Add Probe</button>
                 <button class="btn danger sm" data-del-agent="${escapeHtml(a.id)}">Revoke</button>
               </div>
             </div>
@@ -608,6 +672,7 @@
                 : ""
             }
             ${portsBlock}
+            ${probesBlock}
           </article>
         `;
       })
@@ -615,6 +680,21 @@
   }
 
   $("#agent-list").addEventListener("click", async (e) => {
+    const addProbeBtn = e.target.closest("button[data-add-probe-agent]");
+    if (addProbeBtn) {
+      openAddMonitorModal({
+        agentId: addProbeBtn.dataset.addProbeAgent,
+        defaultName: addProbeBtn.dataset.agentHost,
+      });
+      return;
+    }
+
+    const probeActionBtn = e.target.closest("button[data-action]");
+    if (probeActionBtn) {
+      await handleMonitorAction(probeActionBtn);
+      return;
+    }
+
     const btn = e.target.closest("button[data-del-agent]");
     if (!btn) return;
     if (!confirm("Revoke and delete this agent? It will stop pushing metrics.")) return;
@@ -679,9 +759,7 @@
     await refreshAgentTokensModal();
   });
 
-  $("#monitor-list").addEventListener("click", async (e) => {
-    const btn = e.target.closest("button[data-action]");
-    if (!btn) return;
+  async function handleMonitorAction(btn) {
     const id = Number(btn.dataset.id);
     const action = btn.dataset.action;
     if (action === "edit") {
@@ -701,6 +779,12 @@
     } catch (err) {
       alert(err.message);
     }
+  }
+
+  $("#monitor-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-action]");
+    if (!btn) return;
+    await handleMonitorAction(btn);
   });
 
   // ── Native <dialog> Modals ────────────────────────────────────────────
@@ -718,28 +802,9 @@
     });
   });
 
-  // Add Monitor modal
-  const monitorTypeSelect = $("#monitor-type-select");
-  function syncMonitorFields() {
-    const t = monitorTypeSelect.value;
-    const isHttp = t === "http" || t === "keyword";
-    $("#fields-http").classList.toggle("hidden", !isHttp);
-    $("#field-keyword").classList.toggle("hidden", t !== "keyword");
-    $("#fields-host").classList.toggle("hidden", isHttp);
-    $("#field-port").classList.toggle("hidden", t === "dns" || t === "ping");
-    $("#fields-dns").classList.toggle("hidden", t !== "dns");
-    $("#field-expected").classList.toggle("hidden", t !== "dns" && t !== "telnet");
-  }
-  monitorTypeSelect.addEventListener("change", syncMonitorFields);
-
+  // Add / Edit Multi-Protocol Monitor modal
   let editingMonitorId = null;
   let editingMonitorActive = true;
-
-  const cfAuthMode = $("#cf-auth-mode");
-  function syncCfAuthFields() {
-    $("#fields-cf-auth").classList.toggle("hidden", cfAuthMode.value !== "custom");
-  }
-  cfAuthMode.addEventListener("change", syncCfAuthFields);
 
   function populateMonitorDropdowns() {
     const groupSel = $("#monitor-group-select");
@@ -749,28 +814,204 @@
         .map((g) => `<option value="${g.id}">${escapeHtml(g.name)}</option>`)
         .join("");
 
-    cfAuthMode.innerHTML =
+    const agentSel = $("#monitor-agent-select");
+    agentSel.innerHTML =
+      `<option value="">Standalone (None)</option>` +
+      state.agents
+        .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.hostname)}</option>`)
+        .join("");
+  }
+
+  function buildCfOptionsHtml() {
+    return (
       `<option value="none">None</option>` +
       state.cfProfiles
         .map((p) => `<option value="profile:${p.id}">Profile: ${escapeHtml(p.name)}</option>`)
         .join("") +
-      `<option value="custom">Custom Client ID &amp; Secret</option>`;
+      `<option value="custom">Custom Client ID &amp; Secret</option>`
+    );
   }
 
-  function openAddMonitorModal() {
+  function syncProbeRow(row) {
+    const t = row.querySelector(".pr-type").value;
+    const isHttp = t === "http" || t === "keyword";
+    row.querySelector(".pr-http").classList.toggle("hidden", !isHttp);
+    row.querySelector(".pr-keyword").classList.toggle("hidden", t !== "keyword");
+    row.querySelector(".pr-host").classList.toggle("hidden", isHttp);
+    row.querySelector(".pr-port-wrap").classList.toggle("hidden", t === "dns" || t === "ping");
+    row.querySelector(".pr-dns").classList.toggle("hidden", t !== "dns");
+    row.querySelector(".pr-expected-wrap").classList.toggle(
+      "hidden",
+      t !== "dns" && t !== "telnet" && t !== "udp"
+    );
+
+    const cfMode = row.querySelector(".pr-cf-mode").value;
+    row.querySelector(".pr-cf-custom").classList.toggle("hidden", cfMode !== "custom");
+  }
+
+  function addProbeRow(initial = null) {
+    const container = $("#probe-rows");
+    const row = document.createElement("div");
+    row.className = "sub-card stack probe-row";
+    row.innerHTML = `
+      <div class="monitor-top">
+        <label style="flex:1;max-width:220px;">
+          <span>Protocol</span>
+          <select class="pr-type">
+            <option value="http">HTTP(S)</option>
+            <option value="keyword">HTTP(S) Keyword</option>
+            <option value="tcp">TCP Port</option>
+            <option value="udp">UDP Port</option>
+            <option value="dns">DNS Record</option>
+            <option value="ping">ICMP Ping</option>
+            <option value="telnet">Telnet</option>
+          </select>
+        </label>
+        <button type="button" class="btn danger sm pr-remove">Remove</button>
+      </div>
+
+      <div class="pr-http stack">
+        <label>
+          <span>URL</span>
+          <input class="pr-url" type="url" placeholder="https://example.com/health" />
+        </label>
+        <div class="grid-2">
+          <label>
+            <span>Method</span>
+            <select class="pr-method">
+              <option value="GET">GET</option>
+              <option value="HEAD">HEAD</option>
+              <option value="POST">POST</option>
+            </select>
+          </label>
+          <label>
+            <span>Accepted Status Codes</span>
+            <input class="pr-status" type="text" value="200-299" />
+          </label>
+        </div>
+        <label class="pr-keyword hidden">
+          <span>Keyword to Match</span>
+          <input class="pr-keyword-val" type="text" placeholder="ok" />
+        </label>
+        <label>
+          <span>Cloudflare Access Service Auth</span>
+          <select class="pr-cf-mode">${buildCfOptionsHtml()}</select>
+        </label>
+        <div class="pr-cf-custom grid-2 hidden">
+          <label>
+            <span>CF-Access-Client-Id</span>
+            <input class="pr-cf-id" type="text" autocomplete="off" placeholder="xxxx.access" />
+          </label>
+          <label>
+            <span>CF-Access-Client-Secret <small class="pr-cf-saved text-up hidden">(saved)</small></span>
+            <input class="pr-cf-secret" type="password" autocomplete="new-password" placeholder="••••••••" />
+          </label>
+        </div>
+      </div>
+
+      <div class="pr-host stack hidden">
+        <div class="grid-2">
+          <label>
+            <span>Hostname / IP</span>
+            <input class="pr-hostname" type="text" placeholder="example.com or 1.2.3.4" />
+          </label>
+          <label class="pr-port-wrap">
+            <span>Port</span>
+            <input class="pr-port" type="number" min="1" max="65535" placeholder="443" />
+          </label>
+        </div>
+      </div>
+
+      <div class="pr-dns stack hidden">
+        <div class="grid-2">
+          <label>
+            <span>Record Type</span>
+            <select class="pr-dns-type">
+              <option value="A">A</option>
+              <option value="AAAA">AAAA</option>
+              <option value="CNAME">CNAME</option>
+              <option value="MX">MX</option>
+              <option value="TXT">TXT</option>
+              <option value="NS">NS</option>
+            </select>
+          </label>
+          <label>
+            <span>DNS Server (optional)</span>
+            <input class="pr-dns-server" type="text" placeholder="1.1.1.1" />
+          </label>
+        </div>
+      </div>
+
+      <label class="pr-expected-wrap hidden">
+        <span>Expected Value / Banner (optional)</span>
+        <input class="pr-expected" type="text" placeholder="Expected IP, UDP reply, or Telnet banner" />
+      </label>
+    `;
+
+    row.querySelector(".pr-type").addEventListener("change", () => syncProbeRow(row));
+    row.querySelector(".pr-cf-mode").addEventListener("change", () => syncProbeRow(row));
+    row.querySelector(".pr-remove").addEventListener("click", () => {
+      row.remove();
+      refreshRemoveButtons();
+    });
+
+    if (initial) {
+      row.querySelector(".pr-type").value = initial.monitor_type || "http";
+      row.querySelector(".pr-url").value = initial.url || "";
+      row.querySelector(".pr-method").value = initial.method || "GET";
+      row.querySelector(".pr-status").value = initial.accepted_statuscodes || "200-299";
+      row.querySelector(".pr-keyword-val").value = initial.keyword || "";
+      row.querySelector(".pr-hostname").value = initial.hostname || "";
+      row.querySelector(".pr-port").value = initial.port != null ? String(initial.port) : "";
+      row.querySelector(".pr-dns-type").value = initial.dns_record_type || "A";
+      row.querySelector(".pr-dns-server").value = initial.dns_server || "";
+      row.querySelector(".pr-expected").value = initial.expected_value || "";
+
+      const cfModeSel = row.querySelector(".pr-cf-mode");
+      if (initial.cf_profile_id != null) {
+        cfModeSel.value = `profile:${initial.cf_profile_id}`;
+      } else if (initial.cf_access_client_id) {
+        cfModeSel.value = "custom";
+      } else {
+        cfModeSel.value = "none";
+      }
+      row.querySelector(".pr-cf-id").value = initial.cf_access_client_id || "";
+      if (initial.has_cf_access_secret) {
+        row.querySelector(".pr-cf-saved").classList.remove("hidden");
+        row.querySelector(".pr-cf-secret").placeholder = "Leave blank to keep saved secret";
+      }
+    }
+
+    container.appendChild(row);
+    syncProbeRow(row);
+    refreshRemoveButtons();
+  }
+
+  function refreshRemoveButtons() {
+    const rows = document.querySelectorAll("#probe-rows .probe-row");
+    rows.forEach((r) => {
+      r.querySelector(".pr-remove").classList.toggle("hidden", rows.length <= 1 || Boolean(editingMonitorId));
+    });
+  }
+
+  $("#btn-add-probe-row").addEventListener("click", () => addProbeRow());
+
+  function openAddMonitorModal(opts = {}) {
     editingMonitorId = null;
     editingMonitorActive = true;
     populateMonitorDropdowns();
     const form = $("#monitor-form");
     form.reset();
-    cfAuthMode.value = "none";
-    $("#monitor-modal-title").textContent = "Add Monitor";
-    $("#monitor-submit-btn").textContent = "Create Monitor";
-    form.elements.cf_access_client_secret.placeholder = "••••••••";
-    $("#cf-secret-status").classList.add("hidden");
+    $("#probe-rows").innerHTML = "";
+    $("#btn-add-probe-row").classList.remove("hidden");
+    $("#monitor-modal-title").textContent = opts.agentId ? "Add Active Probe(s)" : "Add Monitor";
+    $("#monitor-submit-btn").textContent = "Create Monitor(s)";
     $("#monitor-form-error").classList.add("hidden");
-    syncMonitorFields();
-    syncCfAuthFields();
+
+    if (opts.defaultName) form.elements.name.value = opts.defaultName;
+    if (opts.agentId) form.elements.agent_id.value = opts.agentId;
+
+    addProbeRow(opts.agentId ? { monitor_type: "tcp" } : null);
     $("#dialog-monitor").showModal();
   }
 
@@ -780,94 +1021,96 @@
     populateMonitorDropdowns();
     const form = $("#monitor-form");
     form.reset();
+    $("#probe-rows").innerHTML = "";
+    $("#btn-add-probe-row").classList.add("hidden");
     $("#monitor-modal-title").textContent = "Edit Monitor";
     $("#monitor-submit-btn").textContent = "Save Changes";
     $("#monitor-form-error").classList.add("hidden");
 
     form.elements.name.value = m.name || "";
-    form.elements.monitor_type.value = m.monitor_type || "http";
+    form.elements.agent_id.value = m.agent_id || "";
     form.elements.group_id.value = m.group_id != null ? String(m.group_id) : "";
-    form.elements.url.value = m.url || "";
-    form.elements.method.value = m.method || "GET";
-    form.elements.accepted_statuscodes.value = m.accepted_statuscodes || "200-299";
-    form.elements.keyword.value = m.keyword || "";
-    form.elements.hostname.value = m.hostname || "";
-    form.elements.port.value = m.port != null ? String(m.port) : "";
-    form.elements.dns_record_type.value = m.dns_record_type || "A";
-    form.elements.dns_server.value = m.dns_server || "";
-    form.elements.expected_value.value = m.expected_value || "";
     form.elements.interval_secs.value = String(m.interval_secs ?? 60);
     form.elements.max_retries.value = String(m.max_retries ?? 0);
     form.elements.timeout_secs.value = String(m.timeout_secs ?? 10);
     form.elements.ignore_tls.checked = Boolean(m.ignore_tls);
     form.elements.upside_down.checked = Boolean(m.upside_down);
 
-    const hasSecret = Boolean(m.has_cf_access_secret);
-    if (m.cf_profile_id != null) {
-      cfAuthMode.value = `profile:${m.cf_profile_id}`;
-    } else if (m.cf_access_client_id) {
-      cfAuthMode.value = "custom";
-    } else {
-      cfAuthMode.value = "none";
-    }
-    form.elements.cf_access_client_id.value = m.cf_access_client_id || "";
-    form.elements.cf_access_client_secret.value = "";
-    form.elements.cf_access_client_secret.placeholder = hasSecret
-      ? "Leave blank to keep saved secret"
-      : "Enter secret";
-    $("#cf-secret-status").classList.toggle("hidden", !hasSecret);
-
-    syncMonitorFields();
-    syncCfAuthFields();
+    addProbeRow(m);
     $("#dialog-monitor").showModal();
   }
 
-  $("#btn-add-monitor").addEventListener("click", openAddMonitorModal);
+  $("#btn-add-monitor").addEventListener("click", () => openAddMonitorModal());
 
   $("#monitor-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = $("#monitor-form-error");
     errEl.classList.add("hidden");
     const fd = new FormData(e.target);
-    const portRaw = fd.get("port");
+    const baseName = String(fd.get("name") || "").trim();
     const groupRaw = fd.get("group_id");
-    const mode = cfAuthMode.value;
-    const isCustomCf = mode === "custom";
-    const cfProfileId = mode.startsWith("profile:") ? Number(mode.slice(8)) : null;
+    const agentRaw = fd.get("agent_id");
+    const rows = [...document.querySelectorAll("#probe-rows .probe-row")];
 
-    const payload = {
-      name: fd.get("name"),
-      active: editingMonitorId ? editingMonitorActive : true,
-      monitor_type: fd.get("monitor_type"),
-      group_id: groupRaw ? Number(groupRaw) : null,
-      url: fd.get("url") || null,
-      hostname: fd.get("hostname") || null,
-      port: portRaw ? Number(portRaw) : null,
-      method: fd.get("method") || "GET",
-      keyword: fd.get("keyword") || null,
-      dns_record_type: fd.get("dns_record_type") || "A",
-      dns_server: fd.get("dns_server") || null,
-      expected_value: fd.get("expected_value") || null,
-      accepted_statuscodes: fd.get("accepted_statuscodes") || "200-299",
-      interval_secs: Number(fd.get("interval_secs") || 60),
-      max_retries: Number(fd.get("max_retries") || 0),
-      timeout_secs: Number(fd.get("timeout_secs") || 10),
-      ignore_tls: fd.get("ignore_tls") === "on",
-      upside_down: fd.get("upside_down") === "on",
-      cf_profile_id: cfProfileId,
-      cf_access_client_id: isCustomCf ? (fd.get("cf_access_client_id") || null) : null,
-      cf_access_client_secret: isCustomCf ? (fd.get("cf_access_client_secret") || null) : null,
-      clear_cf_access_auth: !isCustomCf,
-    };
+    if (!rows.length) {
+      errEl.textContent = "Add at least one protocol probe.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+
+    const payloads = rows.map((row) => {
+      const mtype = row.querySelector(".pr-type").value;
+      const portRaw = row.querySelector(".pr-port").value;
+      const cfMode = row.querySelector(".pr-cf-mode").value;
+      const isCustomCf = cfMode === "custom";
+      const cfProfileId = cfMode.startsWith("profile:") ? Number(cfMode.slice(8)) : null;
+
+      let name = baseName;
+      if (!editingMonitorId && rows.length > 1) {
+        const suffix =
+          (mtype === "tcp" || mtype === "udp" || mtype === "telnet") && portRaw
+            ? `${mtype.toUpperCase()}:${portRaw}`
+            : mtype.toUpperCase();
+        name = `${baseName} (${suffix})`;
+      }
+
+      return {
+        name,
+        active: editingMonitorId ? editingMonitorActive : true,
+        monitor_type: mtype,
+        group_id: groupRaw ? Number(groupRaw) : null,
+        agent_id: agentRaw ? String(agentRaw) : null,
+        url: row.querySelector(".pr-url").value || null,
+        hostname: row.querySelector(".pr-hostname").value || null,
+        port: portRaw ? Number(portRaw) : null,
+        method: row.querySelector(".pr-method").value || "GET",
+        keyword: row.querySelector(".pr-keyword-val").value || null,
+        dns_record_type: row.querySelector(".pr-dns-type").value || "A",
+        dns_server: row.querySelector(".pr-dns-server").value || null,
+        expected_value: row.querySelector(".pr-expected").value || null,
+        accepted_statuscodes: row.querySelector(".pr-status").value || "200-299",
+        interval_secs: Number(fd.get("interval_secs") || 60),
+        max_retries: Number(fd.get("max_retries") || 0),
+        timeout_secs: Number(fd.get("timeout_secs") || 10),
+        ignore_tls: fd.get("ignore_tls") === "on",
+        upside_down: fd.get("upside_down") === "on",
+        cf_profile_id: cfProfileId,
+        cf_access_client_id: isCustomCf ? (row.querySelector(".pr-cf-id").value || null) : null,
+        cf_access_client_secret: isCustomCf ? (row.querySelector(".pr-cf-secret").value || null) : null,
+        clear_cf_access_auth: !isCustomCf,
+      };
+    });
 
     try {
       if (editingMonitorId) {
         await api(`/api/monitors/${editingMonitorId}`, {
           method: "PUT",
-          body: JSON.stringify(payload),
+          body: JSON.stringify(payloads[0]),
         });
       } else {
-        await api("/api/monitors", { method: "POST", body: JSON.stringify(payload) });
+        for (const p of payloads) {
+          await api("/api/monitors", { method: "POST", body: JSON.stringify(p) });
+        }
       }
       $("#dialog-monitor").close();
       await loadDashboard();

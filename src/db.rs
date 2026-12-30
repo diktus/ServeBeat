@@ -57,8 +57,8 @@ impl Database {
                 dns_record_type, dns_server, expected_value,
                 interval_secs, retry_interval_secs, max_retries, timeout_secs,
                 ignore_tls, upside_down, accepted_statuscodes,
-                cf_access_client_id, cf_access_client_secret, group_id, cf_profile_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                cf_access_client_id, cf_access_client_secret, group_id, cf_profile_id, agent_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&req.name)
@@ -93,6 +93,12 @@ impl Database {
         )
         .bind(req.group_id)
         .bind(req.cf_profile_id)
+        .bind(
+            req.agent_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        )
         .execute(&self.pool)
         .await?;
 
@@ -116,6 +122,12 @@ impl Database {
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
+        let agent_id = req
+            .agent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
         let res = if req.clear_cf_access_auth {
             sqlx::query(
                 r#"
@@ -125,7 +137,7 @@ impl Database {
                     interval_secs = ?, retry_interval_secs = ?, max_retries = ?, timeout_secs = ?,
                     ignore_tls = ?, upside_down = ?, accepted_statuscodes = ?,
                     cf_access_client_id = NULL, cf_access_client_secret = NULL,
-                    group_id = ?, cf_profile_id = ?
+                    group_id = ?, cf_profile_id = ?, agent_id = ?
                 WHERE id = ?
                 "#,
             )
@@ -149,6 +161,7 @@ impl Database {
             .bind(&req.accepted_statuscodes)
             .bind(req.group_id)
             .bind(req.cf_profile_id)
+            .bind(agent_id)
             .bind(id)
             .execute(&self.pool)
             .await?
@@ -162,7 +175,7 @@ impl Database {
                     ignore_tls = ?, upside_down = ?, accepted_statuscodes = ?,
                     cf_access_client_id = ?,
                     cf_access_client_secret = COALESCE(?, cf_access_client_secret),
-                    group_id = ?, cf_profile_id = ?
+                    group_id = ?, cf_profile_id = ?, agent_id = ?
                 WHERE id = ?
                 "#,
             )
@@ -188,6 +201,7 @@ impl Database {
             .bind(cf_secret)
             .bind(req.group_id)
             .bind(req.cf_profile_id)
+            .bind(agent_id)
             .bind(id)
             .execute(&self.pool)
             .await?
