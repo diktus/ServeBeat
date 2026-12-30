@@ -513,173 +513,255 @@
       return;
     }
 
-    listEl.innerHTML = state.agents
-      .map((a) => {
-        const p = a.latest_payload || {};
-        const sys = p.system || {};
-        const chk = p.checks || {};
-        const cpu = sys.cpu_percent != null ? `${sys.cpu_percent}%` : "—";
-        const ram =
-          sys.ram_total_bytes
-            ? `${formatBytes(sys.ram_used_bytes)} / ${formatBytes(sys.ram_total_bytes)}`
-            : "—";
-        const disk =
-          sys.disks && sys.disks.length
-            ? sys.disks.map((d) => `${d.mount}: ${d.used_percent}%`).join(", ")
-            : "—";
-        const net = sys.net
-          ? `↓ ${formatBytes(sys.net.rx_bytes_per_sec)}/s ↑ ${formatBytes(sys.net.tx_bytes_per_sec)}/s`
+    const renderAgentCard = (a) => {
+      const p = a.latest_payload || {};
+      const sys = p.system || {};
+      const chk = p.checks || {};
+      const cpu = sys.cpu_percent != null ? `${sys.cpu_percent}%` : "—";
+      const ram =
+        sys.ram_total_bytes
+          ? `${formatBytes(sys.ram_used_bytes)} / ${formatBytes(sys.ram_total_bytes)}`
           : "—";
-        const temp = sys.cpu_temp_c != null ? `<span>Temp: <strong>${sys.cpu_temp_c}°C</strong></span>` : "";
+      const disk =
+        sys.disks && sys.disks.length
+          ? sys.disks.map((d) => `${d.mount}: ${d.used_percent}%`).join(", ")
+          : "—";
+      const net = sys.net
+        ? `↓ ${formatBytes(sys.net.rx_bytes_per_sec)}/s ↑ ${formatBytes(sys.net.tx_bytes_per_sec)}/s`
+        : "—";
+      const temp = sys.cpu_temp_c != null ? `<span>Temp: <strong>${sys.cpu_temp_c}°C</strong></span>` : "";
 
-        const ifacePills = Object.entries(chk.interfaces || {})
+      const ifacePills = Object.entries(chk.interfaces || {})
+        .map(
+          ([k, v]) =>
+            `<span class="pill ${v === "up" ? "pill-up" : "pill-down"}">${escapeHtml(k)}: ${escapeHtml(v)}</span>`
+        )
+        .join(" ");
+
+      const svcPills = Object.entries(chk.services || {})
+        .map(
+          ([k, v]) =>
+            `<span class="pill ${v === "active" ? "pill-up" : "pill-down"}">${escapeHtml(k)}: ${escapeHtml(v)}</span>`
+        )
+        .join(" ");
+
+      const containerPills = (chk.containers || [])
+        .map(
+          (c) =>
+            `<span class="pill ${c.state === "running" ? "pill-up" : "pill-down"}">${escapeHtml(c.name)}: ${escapeHtml(c.state)}</span>`
+        )
+        .join(" ");
+
+      // Render Known Listening Apps (shows both UP and DOWN apps!)
+      const knownApps = a.known_apps || {};
+      const knownEntries = Object.entries(knownApps);
+      let portsBlock = "";
+      if (knownEntries.length) {
+        const appChips = knownEntries
+          .map(([appName, info]) => {
+            const isDown = info.status === "down";
+            const pillCls = isDown ? "pill-down" : "pill-type";
+            const label = isDown ? `${appName}: DOWN` : appName;
+            const details = (info.ports || []).join(" · ") || "no ports";
+            return `
+              <details class="app-port-chip">
+                <summary class="pill ${pillCls}">${escapeHtml(label)}</summary>
+                <div class="app-port-detail">
+                  ${escapeHtml(details)}
+                  <button type="button" class="btn danger sm" style="margin-left:0.5rem;padding:0.1rem 0.4rem;" data-forget-agent="${escapeHtml(a.id)}" data-forget-app="${escapeHtml(appName)}">Dismiss</button>
+                </div>
+              </details>
+            `;
+          })
+          .join("");
+        portsBlock = `
+          <div class="app-port-row">
+            <span class="muted" style="font-size:0.78rem;">Listening Apps:</span>
+            ${appChips}
+          </div>
+        `;
+      }
+
+      const groupOptions =
+        `<option value="">Ungrouped</option>` +
+        state.groups
           .map(
-            ([k, v]) =>
-              `<span class="pill ${v === "up" ? "pill-up" : "pill-down"}">${escapeHtml(k)}: ${escapeHtml(v)}</span>`
+            (g) =>
+              `<option value="${g.id}" ${a.group_id === g.id ? "selected" : ""}>${escapeHtml(g.name)}</option>`
           )
-          .join(" ");
+          .join("");
 
-        const svcPills = Object.entries(chk.services || {})
-          .map(
-            ([k, v]) =>
-              `<span class="pill ${v === "active" ? "pill-up" : "pill-down"}">${escapeHtml(k)}: ${escapeHtml(v)}</span>`
-          )
-          .join(" ");
-
-        const containerPills = (chk.containers || [])
-          .map(
-            (c) =>
-              `<span class="pill ${c.state === "running" ? "pill-up" : "pill-down"}">${escapeHtml(c.name)}: ${escapeHtml(c.state)}</span>`
-          )
-          .join(" ");
-
-        const listenPorts = chk.listen_ports || [];
-        let portsBlock = "";
-        if (listenPorts.length) {
-          const byApp = new Map();
-          for (const lp of listenPorts) {
-            const key = lp.app || `${lp.proto}:${lp.port}`;
-            if (!byApp.has(key)) byApp.set(key, []);
-            byApp.get(key).push(lp);
-          }
-          const appChips = [...byApp.entries()]
-            .map(([appName, entries]) => {
-              const details = entries
-                .map((e) => `${e.proto} ${e.addr}:${e.port}`)
-                .join(" · ");
-              return `
-                <details class="app-port-chip">
-                  <summary class="pill pill-type">${escapeHtml(appName)}</summary>
-                  <div class="app-port-detail">${escapeHtml(details)}</div>
-                </details>
-              `;
-            })
-            .join("");
-          portsBlock = `
-            <div class="app-port-row">
-              <span class="muted" style="font-size:0.78rem;">Listening Apps:</span>
-              ${appChips}
-            </div>
-          `;
-        }
-
-        const agentProbes = state.monitors.filter((m) => m.agent_id === a.id);
-        const profileMap = new Map(state.cfProfiles.map((pr) => [pr.id, pr]));
-        const probesBlock = agentProbes.length
-          ? `
-            <div class="agent-probes">
-              <span class="muted" style="font-size:0.8rem;font-weight:600;">Active Probes (${agentProbes.length})</span>
-              ${agentProbes
-                .map((m) => {
-                  const hbs = state.heartbeats.get(m.id) || [];
-                  const latest = hbs[0];
-                  const st = state.stats.get(m.id);
-                  const sInfo = m.active ? statusInfo(latest?.status) : { label: "PAUSED", cls: "pill-muted" };
-                  const uptime = st ? `${st.uptime_24h.toFixed(1)}%` : "—";
-                  const ping = latest?.ping_ms != null ? `${latest.ping_ms} ms` : "—";
-                  const cfBadge = m.cf_profile_id && profileMap.has(m.cf_profile_id)
-                    ? `<span class="pill pill-pending">CF: ${escapeHtml(profileMap.get(m.cf_profile_id).name)}</span>`
-                    : m.cf_access_client_id
-                      ? `<span class="pill pill-pending">CF Access</span>`
-                      : "";
-                  const ordered = [...hbs].reverse();
-                  const pills = Array.from({ length: 16 }, (_, idx) => {
-                    const offset = 16 - ordered.length;
-                    const hb = idx >= offset ? ordered[idx - offset] : null;
-                    if (!hb) return `<span class="beat-pill"></span>`;
-                    const cls = hb.status === 1 ? "up" : hb.status === 2 ? "pending" : "down";
-                    const title = `${statusInfo(hb.status).label} (${hb.ping_ms ?? "-"} ms) — ${hb.msg}`;
-                    return `<span class="beat-pill ${cls}" title="${escapeHtml(title)}"></span>`;
-                  }).join("");
-                  return `
-                    <div class="probe-item">
-                      <div class="monitor-top">
-                        <div class="monitor-title">
-                          <span class="pill ${sInfo.cls}">${sInfo.label}</span>
-                          <strong>${escapeHtml(m.name)}</strong>
-                          <span class="pill pill-type">${escapeHtml(m.monitor_type)}</span>
-                          ${cfBadge}
-                          <span class="muted">${escapeHtml(formatTarget(m))}</span>
-                        </div>
-                        <div class="monitor-actions">
-                          <button class="btn secondary sm" data-action="edit" data-id="${m.id}">Edit</button>
-                          <button class="btn secondary sm" data-action="reset" data-id="${m.id}">Reset</button>
-                          <button class="btn secondary sm" data-action="${m.active ? "pause" : "resume"}" data-id="${m.id}">
-                            ${m.active ? "Pause" : "Resume"}
-                          </button>
-                          <button class="btn danger sm" data-action="delete" data-id="${m.id}">Delete</button>
-                        </div>
+      const agentProbes = state.monitors.filter((m) => m.agent_id === a.id);
+      const profileMap = new Map(state.cfProfiles.map((pr) => [pr.id, pr]));
+      const probesBlock = agentProbes.length
+        ? `
+          <div class="agent-probes">
+            <span class="muted" style="font-size:0.8rem;font-weight:600;">Active Probes (${agentProbes.length})</span>
+            ${agentProbes
+              .map((m) => {
+                const hbs = state.heartbeats.get(m.id) || [];
+                const latest = hbs[0];
+                const st = state.stats.get(m.id);
+                const sInfo = m.active ? statusInfo(latest?.status) : { label: "PAUSED", cls: "pill-muted" };
+                const uptime = st ? `${st.uptime_24h.toFixed(1)}%` : "—";
+                const ping = latest?.ping_ms != null ? `${latest.ping_ms} ms` : "—";
+                const cfBadge = m.cf_profile_id && profileMap.has(m.cf_profile_id)
+                  ? `<span class="pill pill-pending">CF: ${escapeHtml(profileMap.get(m.cf_profile_id).name)}</span>`
+                  : m.cf_access_client_id
+                    ? `<span class="pill pill-pending">CF Access</span>`
+                    : "";
+                const ordered = [...hbs].reverse();
+                const pills = Array.from({ length: 16 }, (_, idx) => {
+                  const offset = 16 - ordered.length;
+                  const hb = idx >= offset ? ordered[idx - offset] : null;
+                  if (!hb) return `<span class="beat-pill"></span>`;
+                  const cls = hb.status === 1 ? "up" : hb.status === 2 ? "pending" : "down";
+                  const title = `${statusInfo(hb.status).label} (${hb.ping_ms ?? "-"} ms) — ${hb.msg}`;
+                  return `<span class="beat-pill ${cls}" title="${escapeHtml(title)}"></span>`;
+                }).join("");
+                return `
+                  <div class="probe-item">
+                    <div class="monitor-top">
+                      <div class="monitor-title">
+                        <span class="pill ${sInfo.cls}">${sInfo.label}</span>
+                        <strong>${escapeHtml(m.name)}</strong>
+                        <span class="pill pill-type">${escapeHtml(m.monitor_type)}</span>
+                        ${cfBadge}
+                        <span class="muted">${escapeHtml(formatTarget(m))}</span>
                       </div>
-                      <div class="beat-bar">${pills}</div>
-                      <div class="monitor-meta">
-                        <span>24h: <strong>${uptime}</strong></span>
-                        <span>Ping: <strong>${ping}</strong></span>
-                        <span>${escapeHtml(latest?.msg || "Waiting...")}</span>
+                      <div class="monitor-actions">
+                        <button class="btn secondary sm" data-action="edit" data-id="${m.id}">Edit</button>
+                        <button class="btn secondary sm" data-action="reset" data-id="${m.id}">Reset</button>
+                        <button class="btn secondary sm" data-action="${m.active ? "pause" : "resume"}" data-id="${m.id}">
+                          ${m.active ? "Pause" : "Resume"}
+                        </button>
+                        <button class="btn danger sm" data-action="delete" data-id="${m.id}">Delete</button>
                       </div>
                     </div>
-                  `;
-                })
-                .join("")}
-            </div>
-          `
-          : "";
+                    <div class="beat-bar">${pills}</div>
+                    <div class="monitor-meta">
+                      <span>24h: <strong>${uptime}</strong></span>
+                      <span>Ping: <strong>${ping}</strong></span>
+                      <span>${escapeHtml(latest?.msg || "Waiting...")}</span>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        `
+        : "";
 
-        return `
-          <article class="monitor-card">
-            <div class="monitor-top">
-              <div class="monitor-title">
-                <span class="pill ${a.online ? "pill-up" : "pill-down"}">${a.online ? "ONLINE" : "OFFLINE"}</span>
-                <strong>${escapeHtml(a.hostname)}</strong>
-                <span class="pill pill-type">${escapeHtml(a.arch || "linux")}</span>
-                <span class="muted">${escapeHtml(a.os || "")} · v${escapeHtml(a.agent_version || "?")}</span>
-              </div>
-              <div class="monitor-actions">
-                <button class="btn primary sm" data-add-probe-agent="${escapeHtml(a.id)}" data-agent-host="${escapeHtml(a.hostname)}">+ Add Probe</button>
-                <button class="btn danger sm" data-del-agent="${escapeHtml(a.id)}">Revoke</button>
-              </div>
+      return `
+        <article class="monitor-card">
+          <div class="monitor-top">
+            <div class="monitor-title">
+              <span class="pill ${a.online ? "pill-up" : "pill-down"}">${a.online ? "ONLINE" : "OFFLINE"}</span>
+              <strong>${escapeHtml(a.hostname)}</strong>
+              <span class="pill pill-type">${escapeHtml(a.arch || "linux")}</span>
+              <span class="muted">${escapeHtml(a.os || "")} · v${escapeHtml(a.agent_version || "?")}</span>
             </div>
-            <div class="monitor-meta">
-              <span>CPU: <strong>${cpu}</strong></span>
-              <span>RAM: <strong>${ram}</strong></span>
-              <span>Disk: <strong>${escapeHtml(disk)}</strong></span>
-              <span>Net: <strong>${net}</strong></span>
-              <span>Uptime: <strong>${formatUptime(p.uptime_sec)}</strong></span>
-              ${temp}
+            <div class="monitor-actions">
+              <select class="btn secondary sm" style="padding:0.25rem 0.45rem;" data-agent-group="${escapeHtml(a.id)}" title="Assign Group">
+                ${groupOptions}
+              </select>
+              <button class="btn primary sm" data-add-probe-agent="${escapeHtml(a.id)}" data-agent-host="${escapeHtml(a.hostname)}">+ Add Probe</button>
+              <button class="btn danger sm" data-del-agent="${escapeHtml(a.id)}">Revoke</button>
             </div>
-            ${
-              ifacePills || svcPills || containerPills
-                ? `<div class="monitor-title">${ifacePills} ${svcPills} ${containerPills}</div>`
-                : ""
-            }
-            ${portsBlock}
-            ${probesBlock}
-          </article>
-        `;
-      })
-      .join("");
+          </div>
+          <div class="monitor-meta">
+            <span>CPU: <strong>${cpu}</strong></span>
+            <span>RAM: <strong>${ram}</strong></span>
+            <span>Disk: <strong>${escapeHtml(disk)}</strong></span>
+            <span>Net: <strong>${net}</strong></span>
+            <span>Uptime: <strong>${formatUptime(p.uptime_sec)}</strong></span>
+            ${temp}
+          </div>
+          ${
+            ifacePills || svcPills || containerPills
+              ? `<div class="monitor-title">${ifacePills} ${svcPills} ${containerPills}</div>`
+              : ""
+          }
+          ${portsBlock}
+          ${probesBlock}
+        </article>
+      `;
+    };
+
+    if (!state.groups.length) {
+      listEl.innerHTML = state.agents.map(renderAgentCard).join("");
+      return;
+    }
+
+    const grouped = new Map();
+    for (const g of state.groups) grouped.set(g.id, { name: g.name, items: [] });
+    const ungrouped = [];
+
+    for (const a of state.agents) {
+      if (a.group_id && grouped.has(a.group_id)) {
+        grouped.get(a.group_id).items.push(a);
+      } else {
+        ungrouped.push(a);
+      }
+    }
+
+    const sections = [];
+    for (const [, grp] of grouped) {
+      if (!grp.items.length) continue;
+      const online = grp.items.filter((a) => a.online).length;
+      const badgeCls = online === grp.items.length ? "pill-up" : "pill-pending";
+      sections.push(`
+        <details open class="group-section">
+          <summary class="group-summary">
+            <span>${escapeHtml(grp.name)}</span>
+            <span class="pill ${badgeCls}">${online}/${grp.items.length} ONLINE</span>
+          </summary>
+          <div class="group-body">${grp.items.map(renderAgentCard).join("")}</div>
+        </details>
+      `);
+    }
+
+    if (ungrouped.length) {
+      const online = ungrouped.filter((a) => a.online).length;
+      sections.push(`
+        <details open class="group-section">
+          <summary class="group-summary">
+            <span>Ungrouped</span>
+            <span class="pill pill-muted">${online}/${ungrouped.length} ONLINE</span>
+          </summary>
+          <div class="group-body">${ungrouped.map(renderAgentCard).join("")}</div>
+        </details>
+      `);
+    }
+
+    listEl.innerHTML = sections.join("");
   }
 
+  $("#agent-list").addEventListener("change", async (e) => {
+    const sel = e.target.closest("select[data-agent-group]");
+    if (!sel) return;
+    const agentId = sel.dataset.agentGroup;
+    const groupId = sel.value ? Number(sel.value) : null;
+    await api(`/api/agents/${encodeURIComponent(agentId)}/group`, {
+      method: "PUT",
+      body: JSON.stringify({ group_id: groupId }),
+    });
+    await loadDashboard();
+  });
+
   $("#agent-list").addEventListener("click", async (e) => {
+    const forgetBtn = e.target.closest("button[data-forget-agent]");
+    if (forgetBtn) {
+      const agentId = forgetBtn.dataset.forgetAgent;
+      const appName = forgetBtn.dataset.forgetApp;
+      await api(
+        `/api/agents/${encodeURIComponent(agentId)}/apps/${encodeURIComponent(appName)}`,
+        { method: "DELETE" }
+      );
+      await loadDashboard();
+      return;
+    }
+
     const addProbeBtn = e.target.closest("button[data-add-probe-agent]");
     if (addProbeBtn) {
       openAddMonitorModal({
@@ -1160,6 +1242,7 @@
       e.target.reset();
       await refreshGroupsModal();
       renderDashboard();
+      renderAgents();
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
@@ -1389,9 +1472,28 @@
     }
   });
 
-  // ── Notifications Modal ───────────────────────────────────────────────
+  // ── Notifications Modal (AWS SES SMTP + Webhook) ──────────────────────
+
+  const notifProviderSel = $("#notif-provider-select");
+  function syncNotifFields() {
+    const isSmtp = notifProviderSel.value === "smtp";
+    $("#notif-fields-smtp").classList.toggle("hidden", !isSmtp);
+    $("#notif-fields-webhook").classList.toggle("hidden", isSmtp);
+  }
+  notifProviderSel.addEventListener("change", syncNotifFields);
+
+  function showNotifMsg(msg, isError = false) {
+    const el = $("#notif-msg");
+    if (!msg) {
+      el.classList.add("hidden");
+      return;
+    }
+    el.textContent = msg;
+    el.className = isError ? "error-msg" : "info-msg";
+  }
 
   async function refreshNotifications() {
+    showNotifMsg("");
     const list = await api("/api/notifications");
     const el = $("#notif-list");
     if (!list.length) {
@@ -1400,15 +1502,22 @@
     }
     el.innerHTML = list
       .map((n) => {
-        let url = "";
-        try { url = JSON.parse(n.config_json).url || ""; } catch (_) {}
+        const cfg = n.config || (() => { try { return JSON.parse(n.config_json); } catch (_) { return {}; } })();
+        const summary =
+          n.provider_type === "smtp"
+            ? `${cfg.host || ""}:${cfg.port || 587} (${cfg.security || "starttls"}) → ${cfg.to || ""}`
+            : cfg.url || "";
         return `
           <div class="list-item">
             <div>
               <strong>${escapeHtml(n.name)}</strong>
-              <div class="muted">${escapeHtml(n.provider_type)} · ${escapeHtml(url)}</div>
+              <span class="pill pill-type" style="margin-left:0.4rem;">${escapeHtml(n.provider_type)}</span>
+              <div class="muted">${escapeHtml(summary)}</div>
             </div>
-            <button class="btn danger sm" data-del-notif="${n.id}">Delete</button>
+            <div class="monitor-actions">
+              <button class="btn secondary sm" data-test-notif="${n.id}">Test</button>
+              <button class="btn danger sm" data-del-notif="${n.id}">Delete</button>
+            </div>
           </div>
         `;
       })
@@ -1416,30 +1525,60 @@
   }
 
   $("#btn-notifications").addEventListener("click", async () => {
+    syncNotifFields();
     await refreshNotifications();
     $("#dialog-notifications").showModal();
   });
 
   $("#notif-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    showNotifMsg("");
     const fd = new FormData(e.target);
+    const provider = fd.get("provider_type");
+    const config =
+      provider === "smtp"
+        ? {
+            host: fd.get("smtp_host"),
+            port: Number(fd.get("smtp_port") || 587),
+            security: fd.get("smtp_security") || "starttls",
+            username: fd.get("smtp_username") || "",
+            password: fd.get("smtp_password") || "",
+            from: fd.get("smtp_from"),
+            to: fd.get("smtp_to"),
+          }
+        : { url: fd.get("url") };
+
     try {
       await api("/api/notifications", {
         method: "POST",
         body: JSON.stringify({
           name: fd.get("name"),
-          provider_type: "webhook",
-          config: { url: fd.get("url") },
+          provider_type: provider,
+          config,
         }),
       });
       e.target.reset();
+      syncNotifFields();
       await refreshNotifications();
+      showNotifMsg("Notification channel saved.");
     } catch (err) {
-      alert(err.message);
+      showNotifMsg(err.message, true);
     }
   });
 
   $("#notif-list").addEventListener("click", async (e) => {
+    const testBtn = e.target.closest("button[data-test-notif]");
+    if (testBtn) {
+      showNotifMsg("Sending test notification...");
+      try {
+        await api(`/api/notifications/${testBtn.dataset.testNotif}/test`, { method: "POST" });
+        showNotifMsg("Test notification sent successfully!");
+      } catch (err) {
+        showNotifMsg(`Test failed: ${err.message}`, true);
+      }
+      return;
+    }
+
     const btn = e.target.closest("button[data-del-notif]");
     if (!btn) return;
     await api(`/api/notifications/${btn.dataset.delNotif}`, { method: "DELETE" });

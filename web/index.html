@@ -300,25 +300,78 @@
   </dialog>
 
   <!-- Notifications Dialog -->
-  <dialog id="dialog-notifications" class="modal">
+  <dialog id="dialog-notifications" class="modal modal-wide">
     <div class="stack">
       <div class="modal-header">
-        <h2>Notifications</h2>
+        <h2>Notifications (Email SMTP / Webhook)</h2>
         <button type="button" class="icon-btn" data-close="dialog-notifications" aria-label="Close">&times;</button>
       </div>
       <form id="notif-form" class="stack">
         <div class="grid-2">
           <label>
-            <span>Name</span>
-            <input name="name" type="text" required placeholder="Ops Webhook" />
+            <span>Channel Name</span>
+            <input name="name" type="text" required placeholder="AWS SES Alerts" />
           </label>
           <label>
-            <span>Webhook URL</span>
-            <input name="url" type="url" required placeholder="https://hooks.example.com/..." />
+            <span>Provider Type</span>
+            <select name="provider_type" id="notif-provider-select">
+              <option value="smtp">SMTP Email (AWS SES / Relay)</option>
+              <option value="webhook">Webhook (JSON)</option>
+            </select>
           </label>
         </div>
-        <button type="submit" class="btn primary">Add Webhook</button>
+
+        <div id="notif-fields-smtp" class="stack">
+          <div class="grid-3">
+            <label style="grid-column: span 2;">
+              <span>SMTP Host</span>
+              <input name="smtp_host" type="text" placeholder="email-smtp.ap-southeast-1.amazonaws.com" />
+            </label>
+            <label>
+              <span>Port</span>
+              <input name="smtp_port" type="number" value="587" min="1" max="65535" />
+            </label>
+          </div>
+          <div class="grid-3">
+            <label>
+              <span>Security</span>
+              <select name="smtp_security">
+                <option value="starttls">STARTTLS (587)</option>
+                <option value="tls">TLS / SMTPS (465)</option>
+                <option value="none">None (Plain)</option>
+              </select>
+            </label>
+            <label>
+              <span>SMTP Username</span>
+              <input name="smtp_username" type="text" autocomplete="off" placeholder="AKIA..." />
+            </label>
+            <label>
+              <span>SMTP Password</span>
+              <input name="smtp_password" type="password" autocomplete="new-password" placeholder="••••••••" />
+            </label>
+          </div>
+          <div class="grid-2">
+            <label>
+              <span>From Email (verified in SES)</span>
+              <input name="smtp_from" type="email" placeholder="alerts@yourdomain.com" />
+            </label>
+            <label>
+              <span>To Email(s) (comma-separated)</span>
+              <input name="smtp_to" type="text" placeholder="ops@yourdomain.com" />
+            </label>
+          </div>
+        </div>
+
+        <div id="notif-fields-webhook" class="stack hidden">
+          <label>
+            <span>Webhook URL</span>
+            <input name="url" type="url" placeholder="https://hooks.example.com/..." />
+          </label>
+        </div>
+
+        <button type="submit" class="btn primary">Add Notification Channel</button>
       </form>
+      <p id="notif-msg" class="info-msg hidden"></p>
       <div id="notif-list" class="stack"></div>
     </div>
   </dialog>

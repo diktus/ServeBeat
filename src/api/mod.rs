@@ -4,7 +4,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{Html, IntoResponse};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -20,6 +20,7 @@ use crate::models::{
     CreateCfProfileRequest, CreateGroupRequest, CreateMonitorRequest, CreateNotificationRequest,
     LiveEvent,
 };
+use crate::notifications::{self, AlertMessage};
 use crate::scheduler::Scheduler;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -78,6 +79,11 @@ pub fn router(state: AppState) -> Router {
         .route("/ws", get(ws_handler))
         .route("/api/agents", get(agents::list_agents))
         .route("/api/agents/{id}", delete(agents::delete_agent))
+        .route("/api/agents/{id}/group", put(agents::set_agent_group))
+        .route(
+            "/api/agents/{id}/apps/{app}",
+            delete(agents::forget_agent_app),
+        )
         .route(
             "/api/agent-tokens",
             get(agents::list_agent_tokens).post(agents::create_agent_token),
@@ -105,6 +111,7 @@ pub fn router(state: AppState) -> Router {
             get(list_notifications).post(create_notification),
         )
         .route("/api/notifications/{id}", delete(delete_notification))
+        .route("/api/notifications/{id}/test", post(test_notification))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
@@ -450,7 +457,32 @@ async fn list_notifications(
     State(state): State<AppState>,
 ) -> impl IntoResponse {
     match state.db.list_notifications().await {
-        Ok(list) => (StatusCode::OK, Json(json!(list))).into_response(),
+        Ok(list) => {
+            // Mask SMTP password before returning to browser
+            let safe: Vec<serde_json::Value> = list
+                .into_iter()
+                .map(|n| {
+                    let mut cfg: serde_json::Value =
+                        serde_json::from_str(&n.config_json).unwrap_or(json!({}));
+                    if let Some(obj) = cfg.as_object_mut() {
+                        if obj.contains_key("password") {
+                            obj.insert("password".to_string(), json!("********"));
+                        }
+                    }
+                    json!({
+                        "id": n.id,
+                        "name": n.name,
+                        "provider_type": n.provider_type,
+                        "config": cfg,
+                        "config_json": cfg.to_string(),
+                        "active": n.active,
+                        "is_default": n.is_default,
+                        "created_at": n.created_at,
+                    })
+                })
+                .collect();
+            (StatusCode::OK, Json(json!(safe))).into_response()
+        }
         Err(err) => internal_err(err),
     }
 }
@@ -463,6 +495,40 @@ async fn create_notification(
     match state.db.create_notification(&req).await {
         Ok(notif) => (StatusCode::CREATED, Json(json!(notif))).into_response(),
         Err(err) => internal_err(err),
+    }
+}
+
+async fn test_notification(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    let notif = match state.db.get_notification(id).await {
+        Ok(Some(n)) => n,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "Notification not found" })),
+            )
+                .into_response();
+        }
+        Err(err) => return internal_err(err),
+    };
+
+    let alert = AlertMessage {
+        title: "[ServeBeat] Test Notification".to_string(),
+        body: "This is a test alert from ServeBeat.\nYour notification channel is configured correctly!\n".to_string(),
+        severity: "info".to_string(),
+        extra_json: Some(json!({ "test": true })),
+    };
+
+    match notifications::dispatch_one(&notif, &alert).await {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
     }
 }
 

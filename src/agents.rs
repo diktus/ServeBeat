@@ -1,16 +1,26 @@
+use std::collections::BTreeMap;
+
 use axum::extract::{Path, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
 use crate::api::AppState;
 use crate::auth::AuthUser;
 use crate::models::{CreateAgentTokenRequest, LiveEvent};
+use crate::notifications::{self, AlertMessage};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KnownApp {
+    pub status: String, // "up" | "down"
+    pub ports: Vec<String>,
+    pub last_seen_at: String,
+}
 
 fn extract_bearer(headers: &HeaderMap) -> Option<String> {
     let raw = headers.get(AUTHORIZATION)?.to_str().ok()?;
@@ -128,15 +138,213 @@ pub async fn push_agent_metrics(
             .into_response();
     };
 
+    let now_str = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let prev_payload: Option<serde_json::Value> = agent
+        .last_payload_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok());
+    let mut known_apps: BTreeMap<String, KnownApp> =
+        serde_json::from_str(&agent.known_apps_json).unwrap_or_default();
+
+    let mut alerts: Vec<AlertMessage> = Vec::new();
+
+    // 1. Track Listening Apps: detect apps that disappeared (DOWN) or recovered (UP)
+    let mut current_apps: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if let Some(ports) = payload
+        .pointer("/checks/listen_ports")
+        .and_then(|v| v.as_array())
+    {
+        for item in ports {
+            let proto = item.get("proto").and_then(|v| v.as_str()).unwrap_or("tcp");
+            let addr = item.get("addr").and_then(|v| v.as_str()).unwrap_or("0.0.0.0");
+            let port = item.get("port").and_then(|v| v.as_u64()).unwrap_or(0);
+            if port == 0 {
+                continue;
+            }
+            let key = item
+                .get("app")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("{proto}:{port}"));
+            current_apps
+                .entry(key)
+                .or_default()
+                .push(format!("{proto} {addr}:{port}"));
+        }
+    }
+
+    // Mark previously known apps missing from current push as DOWN
+    for (app_name, info) in known_apps.iter_mut() {
+        if !current_apps.contains_key(app_name) {
+            if info.status != "down" {
+                info.status = "down".to_string();
+                alerts.push(AlertMessage {
+                    title: format!("[ServeBeat] {} — App '{}' is DOWN", agent.hostname, app_name),
+                    body: format!(
+                        "Host    : {}\nApp     : {}\nStatus  : DOWN (no longer listening)\nPorts   : {}\nTime    : {}\n",
+                        agent.hostname,
+                        app_name,
+                        info.ports.join(", "),
+                        now_str,
+                    ),
+                    severity: "down".to_string(),
+                    extra_json: Some(json!({
+                        "host": agent.hostname,
+                        "kind": "listen_app",
+                        "app": app_name,
+                        "status": "down",
+                        "ports": info.ports,
+                    })),
+                });
+            }
+        }
+    }
+
+    // Update or insert currently listening apps
+    for (app_name, ports_list) in current_apps {
+        if let Some(existing) = known_apps.get_mut(&app_name) {
+            if existing.status == "down" {
+                alerts.push(AlertMessage {
+                    title: format!("[ServeBeat] {} — App '{}' RECOVERED", agent.hostname, app_name),
+                    body: format!(
+                        "Host    : {}\nApp     : {}\nStatus  : UP (listening again)\nPorts   : {}\nTime    : {}\n",
+                        agent.hostname,
+                        app_name,
+                        ports_list.join(", "),
+                        now_str,
+                    ),
+                    severity: "up".to_string(),
+                    extra_json: Some(json!({
+                        "host": agent.hostname,
+                        "kind": "listen_app",
+                        "app": app_name,
+                        "status": "up",
+                        "ports": ports_list,
+                    })),
+                });
+            }
+            existing.status = "up".to_string();
+            existing.ports = ports_list;
+            existing.last_seen_at = now_str.clone();
+        } else {
+            known_apps.insert(
+                app_name,
+                KnownApp {
+                    status: "up".to_string(),
+                    ports: ports_list,
+                    last_seen_at: now_str.clone(),
+                },
+            );
+        }
+    }
+
+    // 2. Detect Systemd Service transitions (active -> non-active, and recovery)
+    if let (Some(prev_svcs), Some(curr_svcs)) = (
+        prev_payload
+            .as_ref()
+            .and_then(|p| p.pointer("/checks/services"))
+            .and_then(|v| v.as_object()),
+        payload
+            .pointer("/checks/services")
+            .and_then(|v| v.as_object()),
+    ) {
+        for (svc, curr_val) in curr_svcs {
+            let curr = curr_val.as_str().unwrap_or("unknown");
+            if let Some(prev) = prev_svcs.get(svc).and_then(|v| v.as_str()) {
+                if prev == "active" && curr != "active" {
+                    alerts.push(AlertMessage {
+                        title: format!("[ServeBeat] {} — Service '{}' is DOWN ({})", agent.hostname, svc, curr),
+                        body: format!(
+                            "Host    : {}\nService : {}\nStatus  : {} (was active)\nTime    : {}\n",
+                            agent.hostname, svc, curr, now_str,
+                        ),
+                        severity: "down".to_string(),
+                        extra_json: Some(json!({
+                            "host": agent.hostname,
+                            "kind": "systemd_service",
+                            "service": svc,
+                            "status": curr,
+                        })),
+                    });
+                } else if prev != "active" && curr == "active" {
+                    alerts.push(AlertMessage {
+                        title: format!("[ServeBeat] {} — Service '{}' RECOVERED", agent.hostname, svc),
+                        body: format!(
+                            "Host    : {}\nService : {}\nStatus  : active (was {})\nTime    : {}\n",
+                            agent.hostname, svc, prev, now_str,
+                        ),
+                        severity: "up".to_string(),
+                        extra_json: Some(json!({
+                            "host": agent.hostname,
+                            "kind": "systemd_service",
+                            "service": svc,
+                            "status": curr,
+                        })),
+                    });
+                }
+            }
+        }
+    }
+
+    // 3. Detect VPN Interface transitions (up -> down, and recovery)
+    if let (Some(prev_ifs), Some(curr_ifs)) = (
+        prev_payload
+            .as_ref()
+            .and_then(|p| p.pointer("/checks/interfaces"))
+            .and_then(|v| v.as_object()),
+        payload
+            .pointer("/checks/interfaces")
+            .and_then(|v| v.as_object()),
+    ) {
+        for (iface, curr_val) in curr_ifs {
+            let curr = curr_val.as_str().unwrap_or("down");
+            if let Some(prev) = prev_ifs.get(iface).and_then(|v| v.as_str()) {
+                if prev == "up" && curr != "up" {
+                    alerts.push(AlertMessage {
+                        title: format!("[ServeBeat] {} — Interface '{}' is DOWN", agent.hostname, iface),
+                        body: format!(
+                            "Host      : {}\nInterface : {}\nStatus    : {}\nTime      : {}\n",
+                            agent.hostname, iface, curr, now_str,
+                        ),
+                        severity: "down".to_string(),
+                        extra_json: Some(json!({
+                            "host": agent.hostname,
+                            "kind": "interface",
+                            "interface": iface,
+                            "status": curr,
+                        })),
+                    });
+                } else if prev != "up" && curr == "up" {
+                    alerts.push(AlertMessage {
+                        title: format!("[ServeBeat] {} — Interface '{}' RECOVERED", agent.hostname, iface),
+                        body: format!(
+                            "Host      : {}\nInterface : {}\nStatus    : up\nTime      : {}\n",
+                            agent.hostname, iface, now_str,
+                        ),
+                        severity: "up".to_string(),
+                        extra_json: Some(json!({
+                            "host": agent.hostname,
+                            "kind": "interface",
+                            "interface": iface,
+                            "status": curr,
+                        })),
+                    });
+                }
+            }
+        }
+    }
+
     let version = payload
         .get("agent_version")
         .and_then(|v| v.as_str())
         .unwrap_or(&agent.agent_version);
     let payload_str = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+    let known_apps_str = serde_json::to_string(&known_apps).unwrap_or_else(|_| "{}".to_string());
 
     if let Err(err) = state
         .db
-        .update_agent_push(&agent.id, version, &payload_str)
+        .update_agent_push(&agent.id, version, &payload_str, &known_apps_str)
         .await
     {
         return (
@@ -144,6 +352,15 @@ pub async fn push_agent_metrics(
             Json(json!({ "error": err.to_string() })),
         )
             .into_response();
+    }
+
+    if !alerts.is_empty() {
+        let db = state.db.clone();
+        tokio::spawn(async move {
+            for alert in alerts {
+                notifications::dispatch_alert(&db, &alert).await;
+            }
+        });
     }
 
     let _ = state.events_tx.send(LiveEvent::AgentUpdate(json!({
@@ -179,6 +396,8 @@ pub async fn list_agents(
                         .last_payload_json
                         .as_deref()
                         .and_then(|s| serde_json::from_str(s).ok());
+                    let known_apps: BTreeMap<String, KnownApp> =
+                        serde_json::from_str(&a.known_apps_json).unwrap_or_default();
                     json!({
                         "id": a.id,
                         "machine_id": a.machine_id,
@@ -188,15 +407,71 @@ pub async fn list_agents(
                         "arch": a.arch,
                         "agent_version": a.agent_version,
                         "interval_sec": a.interval_sec,
+                        "group_id": a.group_id,
                         "online": online,
                         "last_seen_at": a.last_seen_at,
                         "latest_payload": latest_payload,
+                        "known_apps": known_apps,
                         "created_at": a.created_at,
                     })
                 })
                 .collect();
             (StatusCode::OK, Json(json!(list))).into_response()
         }
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SetAgentGroupRequest {
+    pub group_id: Option<i64>,
+}
+
+pub async fn set_agent_group(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<SetAgentGroupRequest>,
+) -> impl IntoResponse {
+    match state.db.set_agent_group(&id, req.group_id).await {
+        Ok(true) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Agent not found" })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn forget_agent_app(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Path((id, app)): Path<(String, String)>,
+) -> impl IntoResponse {
+    let Some(agent) = state.db.get_agent_by_id(&id).await.ok().flatten() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Agent not found" })),
+        )
+            .into_response();
+    };
+
+    let mut known_apps: BTreeMap<String, KnownApp> =
+        serde_json::from_str(&agent.known_apps_json).unwrap_or_default();
+    known_apps.remove(&app);
+    let updated = serde_json::to_string(&known_apps).unwrap_or_else(|_| "{}".to_string());
+
+    match state.db.update_agent_known_apps(&id, &updated).await {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": err.to_string() })),

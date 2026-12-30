@@ -295,6 +295,8 @@ pub struct AgentRecord {
     pub interval_sec: i64,
     pub last_seen_at: Option<String>,
     pub last_payload_json: Option<String>,
+    pub group_id: Option<i64>,
+    pub known_apps_json: String,
     pub created_at: String,
 }
 

@@ -3,7 +3,7 @@ members = [".", "agent"]
 
 [package]
 name = "servebeat"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "ServeBeat — Lightweight, single-binary uptime monitoring tool in Rust with MFA/Passkey"
 
@@ -28,3 +28,4 @@ webauthn-rs = "0.5"
 uuid = { version = "1", features = ["v4", "serde"] }
 url = "2"
 hickory-resolver = "0.24"
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder", "hostname"] }

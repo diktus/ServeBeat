@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::models::{Heartbeat, HeartbeatStatus, Monitor, Notification};
-use crate::notifications::NotificationProvider;
+use crate::models::Notification;
+use crate::notifications::{AlertMessage, NotificationProvider};
 
 #[derive(Debug, Deserialize)]
 struct WebhookConfig {
@@ -17,34 +17,15 @@ pub struct WebhookProvider;
 
 #[async_trait]
 impl NotificationProvider for WebhookProvider {
-    async fn send(
-        &self,
-        notification: &Notification,
-        monitor: &Monitor,
-        heartbeat: &Heartbeat,
-    ) -> Result<()> {
+    async fn send_alert(&self, notification: &Notification, alert: &AlertMessage) -> Result<()> {
         let cfg: WebhookConfig = serde_json::from_str(&notification.config_json)
             .map_err(|e| anyhow!("Invalid webhook config JSON: {e}"))?;
 
-        let status = HeartbeatStatus::from_i32(heartbeat.status);
         let payload = json!({
-            "monitor": {
-                "id": monitor.id,
-                "name": monitor.name,
-                "type": monitor.monitor_type,
-                "url": monitor.url,
-                "hostname": monitor.hostname,
-                "port": monitor.port,
-            },
-            "heartbeat": {
-                "id": heartbeat.id,
-                "status": status.as_str(),
-                "status_code": heartbeat.status,
-                "msg": heartbeat.msg,
-                "ping_ms": heartbeat.ping_ms,
-                "time": heartbeat.created_at,
-            },
-            "msg": format!("[{}] {} is {}: {}", monitor.id, monitor.name, status.as_str(), heartbeat.msg),
+            "title": alert.title,
+            "severity": alert.severity,
+            "msg": alert.body,
+            "details": alert.extra_json,
         });
 
         let client = reqwest::Client::builder()

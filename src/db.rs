@@ -484,6 +484,14 @@ impl Database {
         Ok(row)
     }
 
+    pub async fn get_notification(&self, id: i64) -> Result<Option<Notification>> {
+        let row = sqlx::query_as::<_, Notification>("SELECT * FROM notification WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
     pub async fn delete_notification(&self, id: i64) -> Result<bool> {
         let res = sqlx::query("DELETE FROM notification WHERE id = ?")
             .bind(id)
@@ -771,23 +779,55 @@ impl Database {
         Ok(rec)
     }
 
+    pub async fn get_agent_by_id(&self, id: &str) -> Result<Option<AgentRecord>> {
+        let rec = sqlx::query_as::<_, AgentRecord>("SELECT * FROM agent WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(rec)
+    }
+
     pub async fn update_agent_push(
         &self,
         agent_id: &str,
         agent_version: &str,
         payload_json: &str,
+        known_apps_json: &str,
     ) -> Result<()> {
         let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
         sqlx::query(
-            "UPDATE agent SET agent_version = ?, last_seen_at = ?, last_payload_json = ? WHERE id = ?",
+            "UPDATE agent SET agent_version = ?, last_seen_at = ?, last_payload_json = ?, known_apps_json = ? WHERE id = ?",
         )
         .bind(agent_version)
         .bind(&now)
         .bind(payload_json)
+        .bind(known_apps_json)
         .bind(agent_id)
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    pub async fn set_agent_group(&self, agent_id: &str, group_id: Option<i64>) -> Result<bool> {
+        let res = sqlx::query("UPDATE agent SET group_id = ? WHERE id = ?")
+            .bind(group_id)
+            .bind(agent_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn update_agent_known_apps(
+        &self,
+        agent_id: &str,
+        known_apps_json: &str,
+    ) -> Result<bool> {
+        let res = sqlx::query("UPDATE agent SET known_apps_json = ? WHERE id = ?")
+            .bind(known_apps_json)
+            .bind(agent_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
     }
 
     pub async fn list_agents(&self) -> Result<Vec<AgentRecord>> {
