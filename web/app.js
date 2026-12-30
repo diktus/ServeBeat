@@ -551,6 +551,21 @@
           )
           .join(" ");
 
+        const listenPorts = chk.listen_ports || [];
+        const portsBlock = listenPorts.length
+          ? `<details class="muted">
+              <summary style="cursor:pointer;">Listening Ports (${listenPorts.length})</summary>
+              <div class="monitor-title" style="margin-top:0.4rem;">
+                ${listenPorts
+                  .map(
+                    (lp) =>
+                      `<span class="pill pill-type" title="${escapeHtml(lp.addr)}:${lp.port}">${escapeHtml(lp.proto)}:${lp.port}</span>`
+                  )
+                  .join(" ")}
+              </div>
+            </details>`
+          : "";
+
         return `
           <article class="monitor-card">
             <div class="monitor-top">
@@ -577,6 +592,7 @@
                 ? `<div class="monitor-title">${ifacePills} ${svcPills} ${containerPills}</div>`
                 : ""
             }
+            ${portsBlock}
           </article>
         `;
       })

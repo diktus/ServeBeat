@@ -65,6 +65,8 @@ pub struct ChecksConfig {
     pub podman_socket: String,
     #[serde(default)]
     pub wireguard_peers: bool,
+    #[serde(default = "default_true")]
+    pub listen_ports: bool,
 }
 
 impl Default for ChecksConfig {
@@ -76,6 +78,7 @@ impl Default for ChecksConfig {
             ignore_mounts: default_ignore_mounts(),
             podman_socket: String::new(),
             wireguard_peers: false,
+            listen_ports: true,
         }
     }
 }

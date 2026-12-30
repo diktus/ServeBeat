@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,6 +19,15 @@ pub struct ChecksPayload {
     pub wireguard_active_peers: BTreeMap<String, usize>,
     pub services: BTreeMap<String, String>,
     pub containers: Vec<ContainerStatus>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub listen_ports: Vec<ListenPort>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct ListenPort {
+    pub port: u16,
+    pub proto: String,
+    pub addr: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -31,12 +41,18 @@ pub async fn run_checks(cfg: &ChecksConfig) -> ChecksPayload {
     let (interfaces, wireguard_active_peers) = check_interfaces(cfg).await;
     let services = check_services(cfg).await;
     let containers = check_containers(&cfg.podman_socket).await;
+    let listen_ports = if cfg.listen_ports {
+        collect_listen_ports()
+    } else {
+        Vec::new()
+    };
 
     ChecksPayload {
         interfaces,
         wireguard_active_peers,
         services,
         containers,
+        listen_ports,
     }
 }
 
@@ -349,9 +365,92 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
     pi == p.len()
 }
 
+/// Reads listening TCP (state 0A) and bound/listening UDP (state 07, remote port 0)
+/// sockets directly from Linux /proc/net/{tcp,tcp6,udp,udp6} without requiring root.
+pub fn collect_listen_ports() -> Vec<ListenPort> {
+    let mut ports = BTreeSet::new();
+    for (path, proto, is_v6, is_tcp) in [
+        ("/proc/net/tcp", "tcp", false, true),
+        ("/proc/net/tcp6", "tcp6", true, true),
+        ("/proc/net/udp", "udp", false, false),
+        ("/proc/net/udp6", "udp6", true, false),
+    ] {
+        if let Ok(content) = fs::read_to_string(path) {
+            for item in parse_proc_net(&content, proto, is_v6, is_tcp) {
+                ports.insert(item);
+            }
+        }
+    }
+    ports.into_iter().collect()
+}
+
+pub fn parse_proc_net(content: &str, proto: &str, is_v6: bool, is_tcp: bool) -> Vec<ListenPort> {
+    let mut out = Vec::new();
+    for line in content.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 4 {
+            continue;
+        }
+        let local = cols[1];
+        let remote = cols[2];
+        let state = cols[3];
+
+        // TCP_LISTEN = "0A"; unconnected listening UDP sockets use "07" with remote port 0000
+        let is_listening = if is_tcp {
+            state.eq_ignore_ascii_case("0A")
+        } else {
+            state.eq_ignore_ascii_case("07") && remote.ends_with(":0000")
+        };
+        if !is_listening {
+            continue;
+        }
+
+        let Some((ip_hex, port_hex)) = local.split_once(':') else {
+            continue;
+        };
+        let Ok(port) = u16::from_str_radix(port_hex, 16) else {
+            continue;
+        };
+        if port == 0 {
+            continue;
+        }
+
+        let addr = if is_v6 {
+            parse_proc_ipv6(ip_hex).unwrap_or_else(|| "::".to_string())
+        } else {
+            parse_proc_ipv4(ip_hex).unwrap_or_else(|| "0.0.0.0".to_string())
+        };
+
+        out.push(ListenPort {
+            port,
+            proto: proto.to_string(),
+            addr,
+        });
+    }
+    out
+}
+
+fn parse_proc_ipv4(hex: &str) -> Option<String> {
+    let raw = u32::from_str_radix(hex, 16).ok()?;
+    Some(Ipv4Addr::from(raw.to_be_bytes().into_iter().rev().collect::<Vec<_>>().try_into().ok()?).to_string())
+}
+
+fn parse_proc_ipv6(hex: &str) -> Option<String> {
+    if hex.len() != 32 {
+        return None;
+    }
+    let mut bytes = [0u8; 16];
+    for chunk in 0..4 {
+        let word = u32::from_str_radix(&hex[chunk * 8..(chunk + 1) * 8], 16).ok()?;
+        let le = word.to_le_bytes();
+        bytes[chunk * 4..chunk * 4 + 4].copy_from_slice(&le);
+    }
+    Some(Ipv6Addr::from(bytes).to_string())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::glob_match;
+    use super::{glob_match, parse_proc_net};
 
     #[test]
     fn glob_matches_prefixes_and_templates() {
@@ -360,5 +459,30 @@ mod tests {
         assert!(glob_match("wg-quick@*", "wg-quick@wg0"));
         assert!(glob_match("caddy", "caddy"));
         assert!(!glob_match("wg*", "eth0"));
+    }
+
+    #[test]
+    fn parses_proc_net_tcp_and_udp_listening_ports() {
+        let tcp_sample = "\
+  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12345
+   1: 0100007F:0BB9 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12346
+   2: 0100007F:C350 0100007F:0BB9 01 00000000:00000000 00:00000000 00000000     0        0 12347
+";
+        let ports = parse_proc_net(tcp_sample, "tcp", false, true);
+        assert_eq!(ports.len(), 2);
+        assert_eq!(ports[0].port, 22);
+        assert_eq!(ports[0].addr, "0.0.0.0");
+        assert_eq!(ports[1].port, 3001);
+        assert_eq!(ports[1].addr, "127.0.0.1");
+
+        let udp_sample = "\
+  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 00000000:CA6C 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 22222
+";
+        let udp_ports = parse_proc_net(udp_sample, "udp", false, false);
+        assert_eq!(udp_ports.len(), 1);
+        assert_eq!(udp_ports[0].port, 51820);
+        assert_eq!(udp_ports[0].proto, "udp");
     }
 }
