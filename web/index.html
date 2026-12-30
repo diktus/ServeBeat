@@ -220,6 +220,27 @@
         </div>
       </section>
 
+      <!-- Passkey Domain Settings (WebAuthn) -->
+      <section class="sub-card stack">
+        <div class="panel-header">
+          <h3>Passkey Domain Settings (WebAuthn)</h3>
+          <button type="button" id="btn-webauthn-autofill" class="btn secondary sm">Use Current Domain</button>
+        </div>
+        <form id="webauthn-settings-form" class="stack">
+          <div class="grid-2">
+            <label>
+              <span>WEBAUTHN_RP_ID</span>
+              <input name="webauthn_rp_id" id="input-rp-id" type="text" required placeholder="monitor.jogjacloud.com" />
+            </label>
+            <label>
+              <span>WEBAUTHN_RP_ORIGIN</span>
+              <input name="webauthn_rp_origin" id="input-rp-origin" type="url" required placeholder="https://monitor.jogjacloud.com" />
+            </label>
+          </div>
+          <button type="submit" class="btn secondary">Save WebAuthn Settings</button>
+        </form>
+      </section>
+
       <!-- Passkey Section -->
       <section class="sub-card stack">
         <div class="panel-header">

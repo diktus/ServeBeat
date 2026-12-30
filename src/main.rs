@@ -49,7 +49,17 @@ async fn main() -> Result<()> {
     );
 
     let db = Database::connect(&cfg.database_url).await?;
-    let auth = AuthService::new(&cfg.rp_id, &cfg.rp_origin)?;
+    let rp_id = db
+        .get_setting("webauthn_rp_id")
+        .await?
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| cfg.rp_id.clone());
+    let rp_origin = db
+        .get_setting("webauthn_rp_origin")
+        .await?
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| cfg.rp_origin.clone());
+    let auth = AuthService::new(&rp_id, &rp_origin)?;
     let (events_tx, _) = broadcast::channel::<LiveEvent>(512);
     let scheduler = Scheduler::new(db.clone(), events_tx.clone());
     scheduler.start_all().await;

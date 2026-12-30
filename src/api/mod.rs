@@ -58,6 +58,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/passkeys", get(auth::list_passkeys))
         .route("/api/auth/passkeys/{id}", delete(auth::delete_passkey))
         .route(
+            "/api/auth/settings",
+            get(auth::get_auth_settings).put(auth::update_auth_settings),
+        )
+        .route(
             "/api/auth/passkey/register/start",
             post(auth::passkey_register_start),
         )

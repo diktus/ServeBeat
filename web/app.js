@@ -1413,7 +1413,13 @@
     $("#totp-enabled-actions").classList.toggle("hidden", !totpOn);
     $("#totp-setup-box").classList.add("hidden");
 
-    const passkeys = await api("/api/auth/passkeys");
+    const [passkeys, waSettings] = await Promise.all([
+      api("/api/auth/passkeys"),
+      api("/api/auth/settings"),
+    ]);
+    $("#input-rp-id").value = waSettings.webauthn_rp_id || "";
+    $("#input-rp-origin").value = waSettings.webauthn_rp_origin || "";
+
     const pkList = $("#passkey-list");
     if (!passkeys.length) {
       pkList.innerHTML = `<p class="muted">No passkeys registered yet.</p>`;
@@ -1461,6 +1467,29 @@
       e.target.reset();
       await refreshSecurityModal();
       showSecurityMsg("TOTP authenticator enabled.");
+    } catch (err) {
+      showSecurityMsg(err.message, true);
+    }
+  });
+
+  $("#btn-webauthn-autofill").addEventListener("click", () => {
+    $("#input-rp-id").value = location.hostname;
+    $("#input-rp-origin").value = location.origin;
+  });
+
+  $("#webauthn-settings-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showSecurityMsg("");
+    const fd = new FormData(e.target);
+    try {
+      await api("/api/auth/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          webauthn_rp_id: fd.get("webauthn_rp_id"),
+          webauthn_rp_origin: fd.get("webauthn_rp_origin"),
+        }),
+      });
+      showSecurityMsg("WebAuthn settings saved and applied immediately (no restart needed).");
     } catch (err) {
       showSecurityMsg(err.message, true);
     }

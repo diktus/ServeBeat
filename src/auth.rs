@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 use totp_rs::{Algorithm, Secret, TOTP};
 use url::Url;
 use uuid::Uuid;
@@ -43,7 +43,9 @@ struct PendingAuth {
 
 #[derive(Clone)]
 pub struct AuthService {
-    webauthn: Arc<Webauthn>,
+    webauthn: Arc<RwLock<Webauthn>>,
+    rp_id: Arc<RwLock<String>>,
+    rp_origin: Arc<RwLock<String>>,
     pending_reg: Arc<Mutex<HashMap<String, PendingReg>>>,
     pending_auth: Arc<Mutex<HashMap<String, PendingAuth>>>,
 }
@@ -57,10 +59,39 @@ impl AuthService {
             .build()?;
 
         Ok(Self {
-            webauthn: Arc::new(webauthn),
+            webauthn: Arc::new(RwLock::new(webauthn)),
+            rp_id: Arc::new(RwLock::new(rp_id.to_string())),
+            rp_origin: Arc::new(RwLock::new(rp_origin.to_string())),
             pending_reg: Arc::new(Mutex::new(HashMap::new())),
             pending_auth: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    pub async fn reconfigure_webauthn(&self, rp_id: &str, rp_origin: &str) -> Result<()> {
+        let clean_id = rp_id.trim();
+        let clean_origin = rp_origin.trim().trim_end_matches('/');
+        if clean_id.is_empty() || clean_id.contains("://") || clean_id.contains('/') {
+            return Err(anyhow!(
+                "WEBAUTHN_RP_ID must be a plain hostname (e.g. monitor.jogjacloud.com)"
+            ));
+        }
+        let origin = Url::parse(clean_origin)
+            .map_err(|e| anyhow!("Invalid WEBAUTHN_RP_ORIGIN '{clean_origin}': {e}"))?;
+        let rebuilt = WebauthnBuilder::new(clean_id, &origin)?
+            .rp_name("ServeBeat")
+            .build()?;
+
+        *self.webauthn.write().await = rebuilt;
+        *self.rp_id.write().await = clean_id.to_string();
+        *self.rp_origin.write().await = clean_origin.to_string();
+        Ok(())
+    }
+
+    pub async fn current_webauthn_settings(&self) -> (String, String) {
+        (
+            self.rp_id.read().await.clone(),
+            self.rp_origin.read().await.clone(),
+        )
     }
 
     pub fn hash_password(password: &str) -> Result<String> {
@@ -614,23 +645,26 @@ pub async fn passkey_register_start(
         .map(|pk| pk.cred_id().clone())
         .collect();
 
-    let (ccr, reg_state) = match state.auth.webauthn.start_passkey_registration(
-        user_uuid,
-        &auth.user.username,
-        &auth.user.username,
-        if exclude_ids.is_empty() {
-            None
-        } else {
-            Some(exclude_ids)
-        },
-    ) {
-        Ok(pair) => pair,
-        Err(err) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": format!("Failed to start passkey registration: {err}") })),
-            )
-                .into_response();
+    let (ccr, reg_state) = {
+        let wa = state.auth.webauthn.read().await;
+        match wa.start_passkey_registration(
+            user_uuid,
+            &auth.user.username,
+            &auth.user.username,
+            if exclude_ids.is_empty() {
+                None
+            } else {
+                Some(exclude_ids)
+            },
+        ) {
+            Ok(pair) => pair,
+            Err(err) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": format!("Failed to start passkey registration: {err}") })),
+                )
+                    .into_response();
+            }
         }
     };
 
@@ -682,18 +716,17 @@ pub async fn passkey_register_finish(
             .into_response();
     }
 
-    let passkey = match state
-        .auth
-        .webauthn
-        .finish_passkey_registration(&req.credential, &pending.state)
-    {
-        Ok(pk) => pk,
-        Err(err) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "error": format!("Passkey verification failed: {err}") })),
-            )
-                .into_response();
+    let passkey = {
+        let wa = state.auth.webauthn.read().await;
+        match wa.finish_passkey_registration(&req.credential, &pending.state) {
+            Ok(pk) => pk,
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": format!("Passkey verification failed: {err}") })),
+                )
+                    .into_response();
+            }
         }
     };
 
@@ -779,14 +812,17 @@ pub async fn passkey_login_start(
             .into_response();
     }
 
-    let (rcr, auth_state) = match state.auth.webauthn.start_passkey_authentication(&passkeys) {
-        Ok(pair) => pair,
-        Err(err) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": format!("Failed to start passkey auth: {err}") })),
-            )
-                .into_response();
+    let (rcr, auth_state) = {
+        let wa = state.auth.webauthn.read().await;
+        match wa.start_passkey_authentication(&passkeys) {
+            Ok(pair) => pair,
+            Err(err) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": format!("Failed to start passkey auth: {err}") })),
+                )
+                    .into_response();
+            }
         }
     };
 
@@ -843,18 +879,17 @@ pub async fn passkey_login_finish(
             .into_response();
     }
 
-    let auth_result = match state
-        .auth
-        .webauthn
-        .finish_passkey_authentication(&req.credential, &pending.state)
-    {
-        Ok(res) => res,
-        Err(err) => {
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({ "error": format!("Passkey authentication failed: {err}") })),
-            )
-                .into_response();
+    let auth_result = {
+        let wa = state.auth.webauthn.read().await;
+        match wa.finish_passkey_authentication(&req.credential, &pending.state) {
+            Ok(res) => res,
+            Err(err) => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({ "error": format!("Passkey authentication failed: {err}") })),
+                )
+                    .into_response();
+            }
         }
     };
 
@@ -901,6 +936,67 @@ pub async fn passkey_login_finish(
     resp.headers_mut()
         .insert(SET_COOKIE, session_cookie_header(&token, 7 * 86400));
     resp
+}
+
+// ── Admin WebAuthn Settings (Hot-Reloadable) ──────────────────────────────
+
+pub async fn get_auth_settings(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    let (rp_id, rp_origin) = state.auth.current_webauthn_settings().await;
+    Json(json!({
+        "webauthn_rp_id": rp_id,
+        "webauthn_rp_origin": rp_origin,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct UpdateAuthSettingsRequest {
+    pub webauthn_rp_id: String,
+    pub webauthn_rp_origin: String,
+}
+
+pub async fn update_auth_settings(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Json(req): Json<UpdateAuthSettingsRequest>,
+) -> impl IntoResponse {
+    if let Err(err) = state
+        .auth
+        .reconfigure_webauthn(&req.webauthn_rp_id, &req.webauthn_rp_origin)
+        .await
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response();
+    }
+
+    let (rp_id, rp_origin) = state.auth.current_webauthn_settings().await;
+    if let Err(err) = state.db.set_setting("webauthn_rp_id", &rp_id).await {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response();
+    }
+    if let Err(err) = state.db.set_setting("webauthn_rp_origin", &rp_origin).await {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response();
+    }
+
+    Json(json!({
+        "ok": true,
+        "webauthn_rp_id": rp_id,
+        "webauthn_rp_origin": rp_origin,
+    }))
+    .into_response()
 }
 
 #[cfg(test)]

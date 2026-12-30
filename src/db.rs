@@ -947,4 +947,25 @@ impl Database {
             .await?;
         Ok(res.rows_affected() > 0)
     }
+
+    // ── Runtime Settings ──────────────────────────────────────────────────
+
+    pub async fn get_setting(&self, key: &str) -> Result<Option<String>> {
+        let val: Option<String> = sqlx::query_scalar("SELECT value FROM setting WHERE key = ?")
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(val)
+    }
+
+    pub async fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(key)
+        .bind(value)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
 }
