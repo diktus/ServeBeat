@@ -267,9 +267,40 @@ pub struct CreateCfProfileRequest {
     pub client_secret: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct AgentEnrollToken {
+    pub id: i64,
+    pub name: String,
+    pub token: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateAgentTokenRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct AgentRecord {
+    pub id: String,
+    pub machine_id: String,
+    pub hostname: String,
+    pub os: String,
+    pub kernel: String,
+    pub arch: String,
+    pub agent_version: String,
+    pub token: String,
+    pub interval_sec: i64,
+    pub last_seen_at: Option<String>,
+    pub last_payload_json: Option<String>,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "event", content = "data")]
 pub enum LiveEvent {
     #[serde(rename = "heartbeat")]
     Heartbeat(Heartbeat),
+    #[serde(rename = "agent_update")]
+    AgentUpdate(serde_json::Value),
 }

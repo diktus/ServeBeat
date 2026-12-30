@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.2.0)"
+        description: "Release tag (e.g. v0.4.0)"
         required: true
         type: string
 
 jobs:
-  build:
+  build-server:
     name: Build ${{ matrix.target_name }}
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -36,13 +36,53 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build release binary
+      - name: Build server release binary
         run: |
-          cargo build --release
+          cargo build --release -p servebeat
           cp target/release/servebeat "${{ matrix.target_name }}"
           chmod +x "${{ matrix.target_name }}"
 
-      - name: Upload binary artifact
+      - name: Upload server binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target_name }}
+          path: ${{ matrix.target_name }}
+
+  build-agent:
+    name: Build ${{ matrix.target_name }} (static musl)
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-musl
+            target_name: servebeat-agent-linux-amd64
+          - runner: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-musl
+            target_name: servebeat-agent-linux-arm64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install musl tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Install Rust toolchain with musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Build static agent release binary
+        run: |
+          cargo build --release -p servebeat-agent --target ${{ matrix.rust_target }}
+          cp "target/${{ matrix.rust_target }}/release/servebeat-agent" "${{ matrix.target_name }}"
+          chmod +x "${{ matrix.target_name }}"
+
+      - name: Upload agent binary artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target_name }}
@@ -50,7 +90,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build-server, build-agent]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -68,8 +108,9 @@ jobs:
       - name: Prepare release assets & checksums
         run: |
           cp installer.sh dist/installer.sh
-          chmod +x dist/installer.sh dist/servebeat-linux-*
-          (cd dist && sha256sum servebeat-linux-* installer.sh > checksums.txt)
+          cp installer-agent.sh dist/installer-agent.sh
+          chmod +x dist/installer.sh dist/installer-agent.sh dist/servebeat-linux-* dist/servebeat-agent-linux-*
+          (cd dist && sha256sum servebeat-linux-* servebeat-agent-linux-* installer.sh installer-agent.sh > checksums.txt)
           ls -la dist
 
       - name: Create GitHub Release
@@ -81,5 +122,8 @@ jobs:
           files: |
             dist/servebeat-linux-amd64
             dist/servebeat-linux-arm64
+            dist/servebeat-agent-linux-amd64
+            dist/servebeat-agent-linux-arm64
             dist/installer.sh
+            dist/installer-agent.sh
             dist/checksums.txt

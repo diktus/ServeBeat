@@ -13,6 +13,7 @@ use tokio::sync::broadcast;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
+use crate::agents;
 use crate::auth::{self, AuthService, AuthUser};
 use crate::db::Database;
 use crate::models::{
@@ -70,8 +71,18 @@ pub fn router(state: AppState) -> Router {
             "/api/auth/passkey/login/finish",
             post(auth::passkey_login_finish),
         )
+        // Agent Push & Registration (Bearer Auth)
+        .route("/api/agent/register", post(agents::register_agent))
+        .route("/api/agent/push", post(agents::push_agent_metrics))
         // Protected Monitoring API & WebSocket
         .route("/ws", get(ws_handler))
+        .route("/api/agents", get(agents::list_agents))
+        .route("/api/agents/{id}", delete(agents::delete_agent))
+        .route(
+            "/api/agent-tokens",
+            get(agents::list_agent_tokens).post(agents::create_agent_token),
+        )
+        .route("/api/agent-tokens/{id}", delete(agents::delete_agent_token))
         .route("/api/monitors", get(list_monitors).post(create_monitor))
         .route(
             "/api/monitors/{id}",

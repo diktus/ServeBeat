@@ -3,9 +3,9 @@ use chrono::{Duration, Utc};
 use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
 
 use crate::models::{
-    CfProfile, CreateCfProfileRequest, CreateGroupRequest, CreateMonitorRequest,
-    CreateNotificationRequest, Heartbeat, Monitor, MonitorGroup, Notification, PasskeyRecord,
-    Session, UptimeStats, User,
+    AgentEnrollToken, AgentRecord, CfProfile, CreateCfProfileRequest, CreateGroupRequest,
+    CreateMonitorRequest, CreateNotificationRequest, Heartbeat, Monitor, MonitorGroup,
+    Notification, PasskeyRecord, Session, UptimeStats, User,
 };
 
 #[derive(Clone)]
@@ -647,6 +647,147 @@ impl Database {
         let res = sqlx::query("DELETE FROM passkey_credential WHERE id = ? AND user_id = ?")
             .bind(id)
             .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    // ── Agents & Enrollment Tokens ────────────────────────────────────────
+
+    pub async fn list_agent_enroll_tokens(&self) -> Result<Vec<AgentEnrollToken>> {
+        let rows = sqlx::query_as::<_, AgentEnrollToken>(
+            "SELECT * FROM agent_enroll_token ORDER BY id DESC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn create_agent_enroll_token(
+        &self,
+        name: &str,
+        token: &str,
+    ) -> Result<AgentEnrollToken> {
+        let res = sqlx::query("INSERT INTO agent_enroll_token (name, token) VALUES (?, ?)")
+            .bind(name)
+            .bind(token)
+            .execute(&self.pool)
+            .await?;
+        let id = res.last_insert_rowid();
+        let row = sqlx::query_as::<_, AgentEnrollToken>(
+            "SELECT * FROM agent_enroll_token WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn delete_agent_enroll_token(&self, id: i64) -> Result<bool> {
+        let res = sqlx::query("DELETE FROM agent_enroll_token WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn verify_agent_enroll_token(&self, token: &str) -> Result<bool> {
+        let count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM agent_enroll_token WHERE token = ?")
+                .bind(token)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(count > 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upsert_agent(
+        &self,
+        id: &str,
+        machine_id: &str,
+        hostname: &str,
+        os: &str,
+        kernel: &str,
+        arch: &str,
+        agent_version: &str,
+        token: &str,
+        interval_sec: i64,
+    ) -> Result<AgentRecord> {
+        let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        sqlx::query(
+            r#"
+            INSERT INTO agent (
+                id, machine_id, hostname, os, kernel, arch, agent_version, token, interval_sec, last_seen_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(machine_id) DO UPDATE SET
+                hostname = excluded.hostname,
+                os = excluded.os,
+                kernel = excluded.kernel,
+                arch = excluded.arch,
+                agent_version = excluded.agent_version,
+                token = excluded.token,
+                last_seen_at = excluded.last_seen_at
+            "#,
+        )
+        .bind(id)
+        .bind(machine_id)
+        .bind(hostname)
+        .bind(os)
+        .bind(kernel)
+        .bind(arch)
+        .bind(agent_version)
+        .bind(token)
+        .bind(interval_sec)
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+
+        let rec = sqlx::query_as::<_, AgentRecord>("SELECT * FROM agent WHERE machine_id = ?")
+            .bind(machine_id)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(rec)
+    }
+
+    pub async fn get_agent_by_token(&self, token: &str) -> Result<Option<AgentRecord>> {
+        let rec = sqlx::query_as::<_, AgentRecord>("SELECT * FROM agent WHERE token = ?")
+            .bind(token)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(rec)
+    }
+
+    pub async fn update_agent_push(
+        &self,
+        agent_id: &str,
+        agent_version: &str,
+        payload_json: &str,
+    ) -> Result<()> {
+        let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        sqlx::query(
+            "UPDATE agent SET agent_version = ?, last_seen_at = ?, last_payload_json = ? WHERE id = ?",
+        )
+        .bind(agent_version)
+        .bind(&now)
+        .bind(payload_json)
+        .bind(agent_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn list_agents(&self) -> Result<Vec<AgentRecord>> {
+        let rows = sqlx::query_as::<_, AgentRecord>(
+            "SELECT * FROM agent ORDER BY hostname ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn delete_agent(&self, id: &str) -> Result<bool> {
+        let res = sqlx::query("DELETE FROM agent WHERE id = ?")
+            .bind(id)
             .execute(&self.pool)
             .await?;
         Ok(res.rows_affected() > 0)

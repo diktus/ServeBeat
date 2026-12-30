@@ -35,6 +35,23 @@ curl -fsSL https://github.com/diktus/ServeBeat/releases/latest/download/installe
 
 Releases & binaries: https://github.com/diktus/ServeBeat/releases
 
+## ServeBeat Agent (`servebeat-agent`)
+
+Lightweight, zero-open-port static musl binary for monitoring host health (CPU, Load, RAM, Disk, Network RX/TX, optional CPU Temp) and local services/interfaces (`wg*`, `tun*`, `systemd`, optional Podman/Docker socket).
+
+1. Open the ServeBeat Dashboard → click **Agents** → **Create Token** to generate an enrollment token (`sb_enroll_...`).
+2. Run the one-liner on any target Linux host (`amd64` / `arm64`):
+
+```bash
+curl -fsSL https://github.com/diktus/ServeBeat/releases/latest/download/installer-agent.sh | \
+  sudo bash -s -- --endpoint https://monitor.example.com --enroll-token sb_enroll_xxxx
+```
+
+Test locally without pushing:
+```bash
+servebeat-agent --dry-run
+```
+
 ## Build from Source (Single Binary)
 
 ```bash

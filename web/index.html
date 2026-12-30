@@ -75,6 +75,7 @@
       </div>
       <div class="topbar-actions">
         <button id="btn-add-monitor" class="btn primary">+ Add Monitor</button>
+        <button id="btn-agents" class="btn secondary">Agents</button>
         <button id="btn-groups" class="btn secondary">Groups</button>
         <button id="btn-cf-profiles" class="btn secondary">CF Tokens</button>
         <button id="btn-notifications" class="btn secondary">Notifications</button>
@@ -109,6 +110,16 @@
       </div>
       <div id="monitor-list" class="monitor-list">
         <p class="muted empty-state">No monitors yet. Click "+ Add Monitor" to start tracking services.</p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Host Agents</h2>
+        <span id="agent-count-pill" class="muted">0 hosts</span>
+      </div>
+      <div id="agent-list" class="monitor-list">
+        <p class="muted empty-state">No agents registered yet. Click "Agents" to generate an enrollment token.</p>
       </div>
     </section>
   </div>
@@ -301,6 +312,23 @@
       </section>
 
       <p id="security-msg" class="info-msg hidden"></p>
+    </div>
+  </dialog>
+
+  <!-- Agent Enrollment Tokens Dialog -->
+  <dialog id="dialog-agents" class="modal">
+    <div class="stack">
+      <div class="modal-header">
+        <h2>Agent Enrollment Tokens</h2>
+        <button type="button" class="icon-btn" data-close="dialog-agents" aria-label="Close">&times;</button>
+      </div>
+      <p class="muted">Create an enrollment token to register lightweight <code>servebeat-agent</code> daemons on target Linux hosts (AMD64 / ARM64).</p>
+      <form id="agent-token-form" class="inline-form">
+        <input name="name" type="text" required placeholder="Token label (e.g. VPS Fleet)" />
+        <button type="submit" class="btn primary">Create Token</button>
+      </form>
+      <p id="agent-token-msg" class="error-msg hidden"></p>
+      <div id="agent-token-list" class="stack"></div>
     </div>
   </dialog>
 

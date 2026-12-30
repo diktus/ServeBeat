@@ -1,6 +1,9 @@
+[workspace]
+members = [".", "agent"]
+
 [package]
 name = "servebeat"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "ServeBeat — Lightweight, single-binary uptime monitoring tool in Rust with MFA/Passkey"
 

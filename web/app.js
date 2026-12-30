@@ -4,6 +4,7 @@
     monitors: [],
     groups: [],
     cfProfiles: [],
+    agents: [],
     heartbeats: new Map(), // monitor_id -> Heartbeat[]
     stats: new Map(),      // monitor_id -> UptimeStats
     ws: null,
@@ -261,14 +262,16 @@
 
   async function loadDashboard() {
     $("#user-pill").textContent = state.user ? `Signed in as ${state.user.username}` : "";
-    const [monitors, groups, cfProfiles] = await Promise.all([
+    const [monitors, groups, cfProfiles, agents] = await Promise.all([
       api("/api/monitors"),
       api("/api/groups"),
       api("/api/cf-profiles"),
+      api("/api/agents"),
     ]);
     state.monitors = monitors;
     state.groups = groups;
     state.cfProfiles = cfProfiles;
+    state.agents = agents;
 
     await Promise.all(
       monitors.map(async (m) => {
@@ -282,6 +285,7 @@
     );
 
     renderDashboard();
+    renderAgents();
     connectWebSocket();
   }
 
@@ -313,6 +317,12 @@
           const st = await api(`/api/monitors/${hb.monitor_id}/stats`).catch(() => null);
           if (st) state.stats.set(hb.monitor_id, st);
           renderDashboard();
+        } else if (msg.event === "agent_update") {
+          const agents = await api("/api/agents").catch(() => null);
+          if (agents) {
+            state.agents = agents;
+            renderAgents();
+          }
         }
       } catch (_) {}
     };
@@ -471,6 +481,172 @@
 
     listEl.innerHTML = sections.join("");
   }
+
+  function formatBytes(b) {
+    if (b == null) return "—";
+    if (b < 1024) return `${b} B`;
+    if (b < 1024 ** 2) return `${(b / 1024).toFixed(1)} KB`;
+    if (b < 1024 ** 3) return `${(b / 1024 ** 2).toFixed(1)} MB`;
+    return `${(b / 1024 ** 3).toFixed(1)} GB`;
+  }
+
+  function formatUptime(sec) {
+    if (sec == null) return "—";
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+  }
+
+  function renderAgents() {
+    const listEl = $("#agent-list");
+    const countEl = $("#agent-count-pill");
+    const onlineCount = state.agents.filter((a) => a.online).length;
+    countEl.textContent = `${onlineCount}/${state.agents.length} online`;
+
+    if (!state.agents.length) {
+      listEl.innerHTML = `<p class="muted empty-state">No agents registered yet. Click "Agents" to generate an enrollment token.</p>`;
+      return;
+    }
+
+    listEl.innerHTML = state.agents
+      .map((a) => {
+        const p = a.latest_payload || {};
+        const sys = p.system || {};
+        const chk = p.checks || {};
+        const cpu = sys.cpu_percent != null ? `${sys.cpu_percent}%` : "—";
+        const ram =
+          sys.ram_total_bytes
+            ? `${formatBytes(sys.ram_used_bytes)} / ${formatBytes(sys.ram_total_bytes)}`
+            : "—";
+        const disk =
+          sys.disks && sys.disks.length
+            ? sys.disks.map((d) => `${d.mount}: ${d.used_percent}%`).join(", ")
+            : "—";
+        const net = sys.net
+          ? `↓ ${formatBytes(sys.net.rx_bytes_per_sec)}/s ↑ ${formatBytes(sys.net.tx_bytes_per_sec)}/s`
+          : "—";
+        const temp = sys.cpu_temp_c != null ? `<span>Temp: <strong>${sys.cpu_temp_c}°C</strong></span>` : "";
+
+        const ifacePills = Object.entries(chk.interfaces || {})
+          .map(
+            ([k, v]) =>
+              `<span class="pill ${v === "up" ? "pill-up" : "pill-down"}">${escapeHtml(k)}: ${escapeHtml(v)}</span>`
+          )
+          .join(" ");
+
+        const svcPills = Object.entries(chk.services || {})
+          .map(
+            ([k, v]) =>
+              `<span class="pill ${v === "active" ? "pill-up" : "pill-down"}">${escapeHtml(k)}: ${escapeHtml(v)}</span>`
+          )
+          .join(" ");
+
+        const containerPills = (chk.containers || [])
+          .map(
+            (c) =>
+              `<span class="pill ${c.state === "running" ? "pill-up" : "pill-down"}">${escapeHtml(c.name)}: ${escapeHtml(c.state)}</span>`
+          )
+          .join(" ");
+
+        return `
+          <article class="monitor-card">
+            <div class="monitor-top">
+              <div class="monitor-title">
+                <span class="pill ${a.online ? "pill-up" : "pill-down"}">${a.online ? "ONLINE" : "OFFLINE"}</span>
+                <strong>${escapeHtml(a.hostname)}</strong>
+                <span class="pill pill-type">${escapeHtml(a.arch || "linux")}</span>
+                <span class="muted">${escapeHtml(a.os || "")} · v${escapeHtml(a.agent_version || "?")}</span>
+              </div>
+              <div class="monitor-actions">
+                <button class="btn danger sm" data-del-agent="${escapeHtml(a.id)}">Revoke</button>
+              </div>
+            </div>
+            <div class="monitor-meta">
+              <span>CPU: <strong>${cpu}</strong></span>
+              <span>RAM: <strong>${ram}</strong></span>
+              <span>Disk: <strong>${escapeHtml(disk)}</strong></span>
+              <span>Net: <strong>${net}</strong></span>
+              <span>Uptime: <strong>${formatUptime(p.uptime_sec)}</strong></span>
+              ${temp}
+            </div>
+            ${
+              ifacePills || svcPills || containerPills
+                ? `<div class="monitor-title">${ifacePills} ${svcPills} ${containerPills}</div>`
+                : ""
+            }
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  $("#agent-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-del-agent]");
+    if (!btn) return;
+    if (!confirm("Revoke and delete this agent? It will stop pushing metrics.")) return;
+    await api(`/api/agents/${encodeURIComponent(btn.dataset.delAgent)}`, { method: "DELETE" });
+    await loadDashboard();
+  });
+
+  // ── Agent Enrollment Tokens Modal ─────────────────────────────────────
+
+  async function refreshAgentTokensModal() {
+    $("#agent-token-msg").classList.add("hidden");
+    const tokens = await api("/api/agent-tokens");
+    const el = $("#agent-token-list");
+    if (!tokens.length) {
+      el.innerHTML = `<p class="muted">No enrollment tokens created yet.</p>`;
+      return;
+    }
+    const origin = location.origin;
+    el.innerHTML = tokens
+      .map((t) => {
+        const cmd = `curl -fsSL https://github.com/diktus/ServeBeat/releases/latest/download/installer-agent.sh | sudo bash -s -- --endpoint ${origin} --enroll-token ${t.token}`;
+        return `
+          <div class="sub-card stack">
+            <div class="monitor-top">
+              <strong>${escapeHtml(t.name)}</strong>
+              <button class="btn danger sm" data-del-agent-token="${t.id}">Delete</button>
+            </div>
+            <code class="secret-box">${escapeHtml(cmd)}</code>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  $("#btn-agents").addEventListener("click", async () => {
+    await refreshAgentTokensModal();
+    $("#dialog-agents").showModal();
+  });
+
+  $("#agent-token-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#agent-token-msg");
+    errEl.classList.add("hidden");
+    const fd = new FormData(e.target);
+    try {
+      await api("/api/agent-tokens", {
+        method: "POST",
+        body: JSON.stringify({ name: fd.get("name") }),
+      });
+      e.target.reset();
+      await refreshAgentTokensModal();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+
+  $("#agent-token-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-del-agent-token]");
+    if (!btn) return;
+    await api(`/api/agent-tokens/${btn.dataset.delAgentToken}`, { method: "DELETE" });
+    await refreshAgentTokensModal();
+  });
 
   $("#monitor-list").addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-action]");
