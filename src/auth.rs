@@ -668,6 +668,20 @@ pub async fn passkey_register_start(
         }
     };
 
+    // Enforce discoverable passkey creation so password managers (Bitwarden, 1Password,
+    // iCloud Keychain, Google Password Manager) intercept and offer to save the passkey.
+    let mut options_json = serde_json::to_value(&ccr).unwrap_or_else(|_| json!({}));
+    if let Some(pk) = options_json.get_mut("publicKey").and_then(|v| v.as_object_mut()) {
+        pk.insert(
+            "authenticatorSelection".to_string(),
+            json!({
+                "residentKey": "required",
+                "requireResidentKey": true,
+                "userVerification": "preferred",
+            }),
+        );
+    }
+
     let challenge_id = Uuid::new_v4().to_string();
     let mut store = state.auth.pending_reg.lock().await;
     store.retain(|_, v| v.created_at.elapsed() < CHALLENGE_TTL);
@@ -683,7 +697,7 @@ pub async fn passkey_register_start(
 
     Json(json!({
         "challenge_id": challenge_id,
-        "options": ccr,
+        "options": options_json,
     }))
     .into_response()
 }
