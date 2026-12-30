@@ -28,6 +28,8 @@ pub struct ListenPort {
     pub port: u16,
     pub proto: String,
     pub addr: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -366,8 +368,10 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
 }
 
 /// Reads listening TCP (state 0A) and bound/listening UDP (state 07, remote port 0)
-/// sockets directly from Linux /proc/net/{tcp,tcp6,udp,udp6} without requiring root.
+/// sockets directly from Linux /proc/net/{tcp,tcp6,udp,udp6} and maps each socket inode
+/// to its process name via /proc/<pid>/fd + /proc/<pid>/comm.
 pub fn collect_listen_ports() -> Vec<ListenPort> {
+    let inode_map = build_socket_inode_map();
     let mut ports = BTreeSet::new();
     for (path, proto, is_v6, is_tcp) in [
         ("/proc/net/tcp", "tcp", false, true),
@@ -376,7 +380,7 @@ pub fn collect_listen_ports() -> Vec<ListenPort> {
         ("/proc/net/udp6", "udp6", true, false),
     ] {
         if let Ok(content) = fs::read_to_string(path) {
-            for item in parse_proc_net(&content, proto, is_v6, is_tcp) {
+            for item in parse_proc_net(&content, proto, is_v6, is_tcp, &inode_map) {
                 ports.insert(item);
             }
         }
@@ -384,16 +388,72 @@ pub fn collect_listen_ports() -> Vec<ListenPort> {
     ports.into_iter().collect()
 }
 
-pub fn parse_proc_net(content: &str, proto: &str, is_v6: bool, is_tcp: bool) -> Vec<ListenPort> {
+/// Scans /proc/<pid>/fd/* to map socket:[<inode>] -> process comm name.
+fn build_socket_inode_map() -> std::collections::HashMap<u64, String> {
+    let mut map = std::collections::HashMap::new();
+    let Ok(proc_entries) = fs::read_dir("/proc") else {
+        return map;
+    };
+
+    for entry in proc_entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid_str) = name.to_str() else {
+            continue;
+        };
+        if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+
+        let fd_dir = entry.path().join("fd");
+        let Ok(fds) = fs::read_dir(&fd_dir) else {
+            continue;
+        };
+
+        let mut comm: Option<String> = None;
+        for fd_entry in fds.flatten() {
+            let Ok(target) = fs::read_link(fd_entry.path()) else {
+                continue;
+            };
+            let Some(target_str) = target.to_str() else {
+                continue;
+            };
+            if let Some(rest) = target_str.strip_prefix("socket:[") {
+                if let Some(inode_str) = rest.strip_suffix(']') {
+                    if let Ok(inode) = inode_str.parse::<u64>() {
+                        let app_name = comm.get_or_insert_with(|| {
+                            fs::read_to_string(entry.path().join("comm"))
+                                .map(|s| s.trim().to_string())
+                                .unwrap_or_default()
+                        });
+                        if !app_name.is_empty() {
+                            map.entry(inode).or_insert_with(|| app_name.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    map
+}
+
+pub fn parse_proc_net(
+    content: &str,
+    proto: &str,
+    is_v6: bool,
+    is_tcp: bool,
+    inode_map: &std::collections::HashMap<u64, String>,
+) -> Vec<ListenPort> {
     let mut out = Vec::new();
     for line in content.lines().skip(1) {
         let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.len() < 4 {
+        if cols.len() < 10 {
             continue;
         }
         let local = cols[1];
         let remote = cols[2];
         let state = cols[3];
+        let inode: u64 = cols[9].parse().unwrap_or(0);
 
         // TCP_LISTEN = "0A"; unconnected listening UDP sockets use "07" with remote port 0000
         let is_listening = if is_tcp {
@@ -421,10 +481,17 @@ pub fn parse_proc_net(content: &str, proto: &str, is_v6: bool, is_tcp: bool) -> 
             parse_proc_ipv4(ip_hex).unwrap_or_else(|| "0.0.0.0".to_string())
         };
 
+        let app = if inode > 0 {
+            inode_map.get(&inode).cloned()
+        } else {
+            None
+        };
+
         out.push(ListenPort {
             port,
             proto: proto.to_string(),
             addr,
+            app,
         });
     }
     out
@@ -469,20 +536,27 @@ mod tests {
    1: 0100007F:0BB9 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12346
    2: 0100007F:C350 0100007F:0BB9 01 00000000:00000000 00:00000000 00000000     0        0 12347
 ";
-        let ports = parse_proc_net(tcp_sample, "tcp", false, true);
+        let mut inodes = std::collections::HashMap::new();
+        inodes.insert(12345u64, "sshd".to_string());
+        inodes.insert(12346u64, "servebeat".to_string());
+        inodes.insert(22222u64, "my-vpn".to_string());
+        let ports = parse_proc_net(tcp_sample, "tcp", false, true, &inodes);
         assert_eq!(ports.len(), 2);
         assert_eq!(ports[0].port, 22);
         assert_eq!(ports[0].addr, "0.0.0.0");
+        assert_eq!(ports[0].app.as_deref(), Some("sshd"));
         assert_eq!(ports[1].port, 3001);
         assert_eq!(ports[1].addr, "127.0.0.1");
+        assert_eq!(ports[1].app.as_deref(), Some("servebeat"));
 
         let udp_sample = "\
   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 00000000:CA6C 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 22222
 ";
-        let udp_ports = parse_proc_net(udp_sample, "udp", false, false);
+        let udp_ports = parse_proc_net(udp_sample, "udp", false, false, &inodes);
         assert_eq!(udp_ports.len(), 1);
         assert_eq!(udp_ports[0].port, 51820);
         assert_eq!(udp_ports[0].proto, "udp");
+        assert_eq!(udp_ports[0].app.as_deref(), Some("my-vpn"));
     }
 }

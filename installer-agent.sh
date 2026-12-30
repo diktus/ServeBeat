@@ -149,6 +149,8 @@ Group=${SERVICE_USER}
 ExecStart=${INSTALL_DIR}/servebeat-agent --config ${CONFIG_FILE}
 Restart=always
 RestartSec=5
+AmbientCapabilities=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
 NoNewPrivileges=true
 
 [Install]

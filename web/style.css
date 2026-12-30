@@ -157,6 +157,43 @@ body {
 .group-summary::-webkit-details-marker { display: none; }
 .group-body { display: flex; flex-direction: column; gap: 0.65rem; margin-top: 0.35rem; }
 
+.app-port-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.45rem;
+}
+
+.app-port-chip {
+  display: inline-block;
+  position: relative;
+}
+
+.app-port-chip summary {
+  cursor: pointer;
+  list-style: none;
+  text-transform: none;
+  user-select: none;
+}
+
+.app-port-chip summary::-webkit-details-marker { display: none; }
+
+.app-port-chip[open] summary {
+  outline: 1px solid var(--primary);
+}
+
+.app-port-detail {
+  margin-top: 0.3rem;
+  padding: 0.3rem 0.55rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.76rem;
+  color: var(--text);
+  white-space: nowrap;
+}
+
 .monitor-card {
   background: var(--surface-2);
   border: 1px solid var(--border);

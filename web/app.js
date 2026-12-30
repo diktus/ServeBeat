@@ -552,19 +552,34 @@
           .join(" ");
 
         const listenPorts = chk.listen_ports || [];
-        const portsBlock = listenPorts.length
-          ? `<details class="muted">
-              <summary style="cursor:pointer;">Listening Ports (${listenPorts.length})</summary>
-              <div class="monitor-title" style="margin-top:0.4rem;">
-                ${listenPorts
-                  .map(
-                    (lp) =>
-                      `<span class="pill pill-type" title="${escapeHtml(lp.addr)}:${lp.port}">${escapeHtml(lp.proto)}:${lp.port}</span>`
-                  )
-                  .join(" ")}
-              </div>
-            </details>`
-          : "";
+        let portsBlock = "";
+        if (listenPorts.length) {
+          const byApp = new Map();
+          for (const lp of listenPorts) {
+            const key = lp.app || `${lp.proto}:${lp.port}`;
+            if (!byApp.has(key)) byApp.set(key, []);
+            byApp.get(key).push(lp);
+          }
+          const appChips = [...byApp.entries()]
+            .map(([appName, entries]) => {
+              const details = entries
+                .map((e) => `${e.proto} ${e.addr}:${e.port}`)
+                .join(" · ");
+              return `
+                <details class="app-port-chip">
+                  <summary class="pill pill-type">${escapeHtml(appName)}</summary>
+                  <div class="app-port-detail">${escapeHtml(details)}</div>
+                </details>
+              `;
+            })
+            .join("");
+          portsBlock = `
+            <div class="app-port-row">
+              <span class="muted" style="font-size:0.78rem;">Listening Apps:</span>
+              ${appChips}
+            </div>
+          `;
+        }
 
         return `
           <article class="monitor-card">
