@@ -432,7 +432,7 @@ pub fn parse_proc_net(content: &str, proto: &str, is_v6: bool, is_tcp: bool) -> 
 
 fn parse_proc_ipv4(hex: &str) -> Option<String> {
     let raw = u32::from_str_radix(hex, 16).ok()?;
-    Some(Ipv4Addr::from(raw.to_be_bytes().into_iter().rev().collect::<Vec<_>>().try_into().ok()?).to_string())
+    Some(Ipv4Addr::from(raw.to_le_bytes()).to_string())
 }
 
 fn parse_proc_ipv6(hex: &str) -> Option<String> {
