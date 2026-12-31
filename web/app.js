@@ -592,7 +592,7 @@
                 <summary class="pill ${pillCls}">${escapeHtml(label)}</summary>
                 <div class="app-port-detail">
                   ${escapeHtml(details)}
-                  <button type="button" class="btn danger sm" style="margin-left:0.5rem;padding:0.1rem 0.4rem;" data-forget-agent="${escapeHtml(a.id)}" data-forget-app="${escapeHtml(appName)}">Dismiss</button>
+                  <button type="button" class="btn danger sm" style="margin-left:0.5rem;padding:0.1rem 0.4rem;" title="Remove from baseline and permanently exclude" data-forget-agent="${escapeHtml(a.id)}" data-forget-app="${escapeHtml(appName)}">Exclude</button>
                 </div>
               </details>
             `;
@@ -787,6 +787,11 @@
     const agent = state.agents.find((x) => x.id === agentId);
     if (!agent) return;
     $("#agent-apps-title").textContent = `Baseline Apps — ${agent.hostname}`;
+    const msgEl = $("#agent-ignore-msg");
+    if (msgEl) {
+      msgEl.textContent = "";
+      msgEl.classList.add("hidden");
+    }
     const entries = Object.entries(agent.known_apps || {});
     const el = $("#agent-apps-list");
     if (!entries.length) {
@@ -802,13 +807,33 @@
                 <strong style="margin-left:0.4rem;">${escapeHtml(appName)}</strong>
                 <div class="muted">${escapeHtml((info.ports || []).join(" · "))}</div>
               </div>
-              <button class="btn danger sm" data-modal-forget-app="${escapeHtml(appName)}">Remove</button>
+              <button class="btn danger sm" title="Remove from baseline and permanently exclude" data-modal-forget-app="${escapeHtml(appName)}">Exclude</button>
             </div>
           `;
         })
         .join("");
     }
-    $("#dialog-agent-apps").showModal();
+    const ignored = agent.ignored_apps || [];
+    const ignoredEl = $("#agent-ignored-list");
+    if (!ignored.length) {
+      ignoredEl.innerHTML = `<p class="muted">No excluded apps or patterns.</p>`;
+    } else {
+      ignoredEl.innerHTML = ignored
+        .map(
+          (pattern) => `
+            <div class="list-item">
+              <div>
+                <span class="pill pill-muted">EXCLUDED</span>
+                <strong style="margin-left:0.4rem;"><code>${escapeHtml(pattern)}</code></strong>
+              </div>
+              <button class="btn secondary sm" data-restore-ignored-app="${escapeHtml(pattern)}">Restore</button>
+            </div>
+          `
+        )
+        .join("");
+    }
+    const dlg = $("#dialog-agent-apps");
+    if (!dlg.open) dlg.showModal();
   }
 
   $("#agent-apps-list").addEventListener("click", async (e) => {
@@ -816,6 +841,40 @@
     if (!btn || !activeAppsAgentId) return;
     await api(
       `/api/agents/${encodeURIComponent(activeAppsAgentId)}/apps/${encodeURIComponent(btn.dataset.modalForgetApp)}`,
+      { method: "DELETE" }
+    );
+    await loadDashboard();
+    openAgentAppsModal(activeAppsAgentId);
+  });
+
+  $("#agent-ignore-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!activeAppsAgentId) return;
+    const form = e.currentTarget;
+    const input = form.elements.app;
+    const app = (input.value || "").trim();
+    const msgEl = $("#agent-ignore-msg");
+    msgEl.classList.add("hidden");
+    if (!app) return;
+    try {
+      await api(`/api/agents/${encodeURIComponent(activeAppsAgentId)}/ignored-apps`, {
+        method: "POST",
+        body: JSON.stringify({ app }),
+      });
+      input.value = "";
+      await loadDashboard();
+      openAgentAppsModal(activeAppsAgentId);
+    } catch (err) {
+      msgEl.textContent = err.message;
+      msgEl.classList.remove("hidden");
+    }
+  });
+
+  $("#agent-ignored-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-restore-ignored-app]");
+    if (!btn || !activeAppsAgentId) return;
+    await api(
+      `/api/agents/${encodeURIComponent(activeAppsAgentId)}/ignored-apps/${encodeURIComponent(btn.dataset.restoreIgnoredApp)}`,
       { method: "DELETE" }
     );
     await loadDashboard();

@@ -297,6 +297,7 @@ pub struct AgentRecord {
     pub last_payload_json: Option<String>,
     pub group_id: Option<i64>,
     pub known_apps_json: String,
+    pub ignored_apps_json: String,
     pub pending_update_version: Option<String>,
     pub update_status: Option<String>,
     pub update_updated_at: Option<String>,

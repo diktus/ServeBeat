@@ -878,16 +878,20 @@ impl Database {
         Ok(res.rows_affected() > 0)
     }
 
-    pub async fn update_agent_known_apps(
+    pub async fn update_agent_ignored_and_known_apps(
         &self,
         agent_id: &str,
+        ignored_apps_json: &str,
         known_apps_json: &str,
     ) -> Result<bool> {
-        let res = sqlx::query("UPDATE agent SET known_apps_json = ? WHERE id = ?")
-            .bind(known_apps_json)
-            .bind(agent_id)
-            .execute(&self.pool)
-            .await?;
+        let res = sqlx::query(
+            "UPDATE agent SET ignored_apps_json = ?, known_apps_json = ? WHERE id = ?",
+        )
+        .bind(ignored_apps_json)
+        .bind(known_apps_json)
+        .bind(agent_id)
+        .execute(&self.pool)
+        .await?;
         Ok(res.rows_affected() > 0)
     }
 

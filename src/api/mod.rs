@@ -97,6 +97,14 @@ pub fn router(state: AppState) -> Router {
             "/api/agents/{id}/apps/{app}",
             delete(agents::forget_agent_app),
         )
+        .route(
+            "/api/agents/{id}/ignored-apps",
+            post(agents::add_ignored_agent_app),
+        )
+        .route(
+            "/api/agents/{id}/ignored-apps/{app}",
+            delete(agents::remove_ignored_agent_app),
+        )
         .route("/api/reports/summary", get(reports::report_summary))
         .route("/api/reports/export.csv", get(reports::report_export_csv))
         .route(

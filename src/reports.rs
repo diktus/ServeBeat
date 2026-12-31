@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
 use axum::extract::{Query, State};
@@ -125,9 +125,14 @@ pub async fn report_summary(
                 .unwrap_or(json!({}));
             let known_apps: serde_json::Map<String, serde_json::Value> =
                 serde_json::from_str(&a.known_apps_json).unwrap_or_default();
+            let ignored_apps: BTreeSet<String> =
+                serde_json::from_str(&a.ignored_apps_json).unwrap_or_default();
             let down_apps: Vec<String> = known_apps
                 .iter()
-                .filter(|(_, v)| v.get("status").and_then(|s| s.as_str()) == Some("down"))
+                .filter(|(k, v)| {
+                    !crate::agents::is_app_ignored(&ignored_apps, k)
+                        && v.get("status").and_then(|s| s.as_str()) == Some("down")
+                })
                 .map(|(k, _)| k.clone())
                 .collect();
 

@@ -328,8 +328,17 @@
         <h2 id="agent-apps-title">Baseline Listening Apps</h2>
         <button type="button" class="icon-btn" data-close="dialog-agent-apps" aria-label="Close">&times;</button>
       </div>
-      <p class="muted">Apps automatically enter the baseline when detected listening. Remove apps that are no longer hosted on this server.</p>
+      <p class="muted">Apps automatically enter the baseline when detected listening. Excluding an app removes it and permanently prevents on-demand or dynamic-port re-entry and DOWN alerts.</p>
       <div id="agent-apps-list" class="stack"></div>
+      <hr style="border:0;border-top:1px solid var(--border);margin:0.25rem 0;" />
+      <h3 style="margin:0;font-size:0.95rem;">Excluded Apps &amp; Patterns</h3>
+      <p class="muted" style="margin:0;font-size:0.82rem;">Supports exact names or wildcards (<code>*</code>, <code>?</code>), e.g. <code>rpc.statd</code>, <code>worker-*</code>, <code>tcp:49*</code>, <code>udp:*</code>.</p>
+      <form id="agent-ignore-form" class="inline-form">
+        <input name="app" type="text" required placeholder="App name or pattern (e.g. rpc.statd, tcp:49*)" autocomplete="off" />
+        <button type="submit" class="btn primary">Exclude</button>
+      </form>
+      <p id="agent-ignore-msg" class="error-msg hidden"></p>
+      <div id="agent-ignored-list" class="stack"></div>
     </div>
   </dialog>
 
