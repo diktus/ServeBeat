@@ -5,6 +5,7 @@
     groups: [],
     cfProfiles: [],
     agents: [],
+    selectedGroup: "all", // "all" | "ungrouped" | "<group_id>"
     heartbeats: new Map(), // monitor_id -> Heartbeat[]
     stats: new Map(),      // monitor_id -> UptimeStats
     ws: null,
@@ -346,6 +347,7 @@
           const agents = await api("/api/agents").catch(() => null);
           if (agents) {
             state.agents = agents;
+            renderDashboard();
             renderAgents();
           }
         }
@@ -376,29 +378,205 @@
     return `${m.hostname || ""}:${m.port || ""}`;
   }
 
-  function renderDashboard() {
-    let up = 0;
-    let down = 0;
-    const pings = [];
+  function matchesGroupFilter(groupId) {
+    const sel = state.selectedGroup;
+    if (sel === "all") return true;
+    if (sel === "ungrouped") return groupId == null;
+    return String(groupId) === String(sel);
+  }
 
-    for (const m of state.monitors) {
+  function getFilteredAgents() {
+    return state.agents.filter((a) => matchesGroupFilter(a.group_id));
+  }
+
+  function getFilteredStandaloneMonitors() {
+    return state.monitors.filter((m) => !m.agent_id && matchesGroupFilter(m.group_id));
+  }
+
+  function getFilteredAllMonitors(filteredAgents) {
+    if (state.selectedGroup === "all") return state.monitors;
+    const agentIds = new Set(filteredAgents.map((a) => a.id));
+    return state.monitors.filter(
+      (m) => matchesGroupFilter(m.group_id) || (m.agent_id && agentIds.has(m.agent_id))
+    );
+  }
+
+  function collectDownItems(monitors, agents) {
+    const items = [];
+    const counts = { monitors: 0, agents: 0, apps: 0, services: 0, interfaces: 0, containers: 0 };
+
+    for (const m of monitors) {
+      if (!m.active) continue;
       const st = state.stats.get(m.id);
-      if (st?.last_status === 1) up++;
-      else if (st?.last_status === 0 || st?.last_status === 2) down++;
+      if (st?.last_status === 0 || st?.last_status === 2) {
+        const isPending = st.last_status === 2;
+        counts.monitors++;
+        items.push({
+          cls: isPending ? "pill-pending" : "pill-down",
+          label: `${isPending ? "PENDING" : "DOWN"} · ${m.name} (${m.monitor_type})`,
+        });
+      }
+    }
+
+    for (const a of agents) {
+      if (!a.online) {
+        counts.agents++;
+        items.push({ cls: "pill-down", label: `OFFLINE · ${a.hostname}` });
+      }
+      for (const [appName, info] of Object.entries(a.known_apps || {})) {
+        if (info && info.status === "down") {
+          counts.apps++;
+          items.push({ cls: "pill-down", label: `APP · ${a.hostname}: ${appName}` });
+        }
+      }
+      const chk = a.latest_payload?.checks || {};
+      for (const [svc, status] of Object.entries(chk.services || {})) {
+        if (status !== "active") {
+          counts.services++;
+          items.push({ cls: "pill-down", label: `SERVICE · ${a.hostname}: ${svc} (${status})` });
+        }
+      }
+      for (const [iface, status] of Object.entries(chk.interfaces || {})) {
+        if (status !== "up") {
+          counts.interfaces++;
+          items.push({ cls: "pill-down", label: `IFACE · ${a.hostname}: ${iface} (${status})` });
+        }
+      }
+      for (const c of chk.containers || []) {
+        if (c.state !== "running") {
+          counts.containers++;
+          items.push({ cls: "pill-down", label: `CONTAINER · ${a.hostname}: ${c.name} (${c.state})` });
+        }
+      }
+    }
+
+    return { items, counts };
+  }
+
+  function formatDownSummarySub(counts) {
+    const parts = [];
+    if (counts.monitors) parts.push(`${counts.monitors} monitor${counts.monitors > 1 ? "s" : ""}`);
+    if (counts.agents) parts.push(`${counts.agents} agent${counts.agents > 1 ? "s" : ""}`);
+    if (counts.apps) parts.push(`${counts.apps} app${counts.apps > 1 ? "s" : ""}`);
+    if (counts.services) parts.push(`${counts.services} svc`);
+    if (counts.interfaces) parts.push(`${counts.interfaces} iface`);
+    if (counts.containers) parts.push(`${counts.containers} ctr`);
+    return parts.length ? parts.join(" · ") : "All healthy";
+  }
+
+  function renderGroupFilterBar() {
+    const bar = $("#group-filter-bar");
+    if (!bar) return;
+
+    if (
+      state.selectedGroup !== "all" &&
+      state.selectedGroup !== "ungrouped" &&
+      !state.groups.some((g) => String(g.id) === String(state.selectedGroup))
+    ) {
+      state.selectedGroup = "all";
+    }
+
+    if (!state.groups.length) {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+
+    const totalAll = state.monitors.filter((m) => !m.agent_id).length + state.agents.length;
+    const ungroupedCount =
+      state.monitors.filter((m) => !m.agent_id && m.group_id == null).length +
+      state.agents.filter((a) => a.group_id == null).length;
+
+    const pills = [
+      `<span class="group-filter-label">Filter Group:</span>`,
+      `<button type="button" class="filter-pill ${state.selectedGroup === "all" ? "active" : ""}" data-filter-group="all">All (${totalAll})</button>`,
+      ...state.groups.map((g) => {
+        const cnt =
+          state.monitors.filter((m) => !m.agent_id && m.group_id === g.id).length +
+          state.agents.filter((a) => a.group_id === g.id).length;
+        const active = String(state.selectedGroup) === String(g.id) ? "active" : "";
+        return `<button type="button" class="filter-pill ${active}" data-filter-group="${g.id}">${escapeHtml(g.name)} (${cnt})</button>`;
+      }),
+    ];
+
+    if (ungroupedCount > 0 || state.selectedGroup === "ungrouped") {
+      pills.push(
+        `<button type="button" class="filter-pill ${state.selectedGroup === "ungrouped" ? "active" : ""}" data-filter-group="ungrouped">Ungrouped (${ungroupedCount})</button>`
+      );
+    }
+
+    bar.innerHTML = pills.join("");
+    bar.classList.remove("hidden");
+  }
+
+  $("#group-filter-bar").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-filter-group]");
+    if (!btn) return;
+    state.selectedGroup = btn.dataset.filterGroup;
+    renderDashboard();
+    renderAgents();
+  });
+
+  function renderDashboard() {
+    renderGroupFilterBar();
+
+    const filteredAgents = getFilteredAgents();
+    const visibleMonitors = getFilteredAllMonitors(filteredAgents);
+    const activeMonitors = visibleMonitors.filter((m) => m.active).length;
+
+    let up = 0;
+    const pings = [];
+    for (const m of visibleMonitors) {
+      const st = state.stats.get(m.id);
+      if (m.active && st?.last_status === 1) up++;
       if (typeof st?.avg_ping_ms === "number") pings.push(st.avg_ping_ms);
     }
 
-    $("#stat-total").textContent = String(state.monitors.length);
+    const onlineAgents = filteredAgents.filter((a) => a.online).length;
+    const offlineAgents = filteredAgents.length - onlineAgents;
+    const { items: downItems, counts: downCounts } = collectDownItems(visibleMonitors, filteredAgents);
+
+    $("#stat-total").textContent = String(visibleMonitors.length);
+    $("#stat-total-sub").textContent = `${activeMonitors} active`;
+    $("#stat-agents").textContent = String(filteredAgents.length);
+    $("#stat-agents-sub").textContent = filteredAgents.length
+      ? `${onlineAgents} online${offlineAgents ? ` · ${offlineAgents} offline` : ""}`
+      : "No hosts";
     $("#stat-up").textContent = String(up);
-    $("#stat-down").textContent = String(down);
+    $("#stat-up-sub").textContent = `${onlineAgents} agents online`;
+
+    const downEl = $("#stat-down");
+    downEl.textContent = String(downItems.length);
+    downEl.classList.toggle("text-down", downItems.length > 0);
+    downEl.classList.toggle("text-up", downItems.length === 0);
+    $("#stat-down-sub").textContent = formatDownSummarySub(downCounts);
+
     $("#stat-ping").textContent = pings.length
       ? `${Math.round(pings.reduce((a, b) => a + b, 0) / pings.length)} ms`
       : "—";
 
+    const downDetailsEl = $("#down-details");
+    if (downItems.length) {
+      downDetailsEl.innerHTML = `
+        <div class="down-details-header">Down / Issues (${downItems.length})</div>
+        <div class="down-details-list">
+          ${downItems.map((it) => `<span class="pill ${it.cls}">${escapeHtml(it.label)}</span>`).join("")}
+        </div>
+      `;
+      downDetailsEl.classList.remove("hidden");
+    } else {
+      downDetailsEl.innerHTML = "";
+      downDetailsEl.classList.add("hidden");
+    }
+
     const listEl = $("#monitor-list");
-    const standaloneMonitors = state.monitors.filter((m) => !m.agent_id);
+    const standaloneMonitors = getFilteredStandaloneMonitors();
     if (!standaloneMonitors.length) {
-      listEl.innerHTML = `<p class="muted empty-state">No standalone monitors yet. Click "+ Add Monitor" or attach probes to a Host Agent below.</p>`;
+      const emptyMsg =
+        state.selectedGroup !== "all"
+          ? `No standalone monitors in this group filter.`
+          : `No standalone monitors yet. Click "+ Add Monitor" or attach probes to a Host Agent below.`;
+      listEl.innerHTML = `<p class="muted empty-state">${emptyMsg}</p>`;
       return;
     }
 
@@ -529,11 +707,19 @@
   function renderAgents() {
     const listEl = $("#agent-list");
     const countEl = $("#agent-count-pill");
-    const onlineCount = state.agents.filter((a) => a.online).length;
-    countEl.textContent = `${onlineCount}/${state.agents.length} online`;
+    const agents = getFilteredAgents();
+    const onlineCount = agents.filter((a) => a.online).length;
+    countEl.textContent =
+      state.selectedGroup !== "all"
+        ? `${onlineCount}/${agents.length} online (of ${state.agents.length})`
+        : `${onlineCount}/${agents.length} online`;
 
-    if (!state.agents.length) {
-      listEl.innerHTML = `<p class="muted empty-state">No agents registered yet. Click "Agents" to generate an enrollment token.</p>`;
+    if (!agents.length) {
+      const emptyMsg =
+        state.selectedGroup !== "all"
+          ? `No host agents in this group filter.`
+          : `No agents registered yet. Click "Agents" to generate an enrollment token.`;
+      listEl.innerHTML = `<p class="muted empty-state">${emptyMsg}</p>`;
       return;
     }
 
@@ -720,7 +906,7 @@
     };
 
     if (!state.groups.length) {
-      listEl.innerHTML = state.agents.map(renderAgentCard).join("");
+      listEl.innerHTML = agents.map(renderAgentCard).join("");
       return;
     }
 
@@ -728,7 +914,7 @@
     for (const g of state.groups) grouped.set(g.id, { name: g.name, items: [] });
     const ungrouped = [];
 
-    for (const a of state.agents) {
+    for (const a of agents) {
       if (a.group_id && grouped.has(a.group_id)) {
         grouped.get(a.group_id).items.push(a);
       } else {
@@ -1192,6 +1378,9 @@
     });
 
     if (initial) {
+      if (initial.id != null) {
+        row.dataset.monitorId = String(initial.id);
+      }
       row.querySelector(".pr-type").value = initial.monitor_type || "http";
       row.querySelector(".pr-url").value = initial.url || "";
       row.querySelector(".pr-method").value = initial.method || "GET";
@@ -1226,8 +1415,14 @@
   function refreshRemoveButtons() {
     const rows = document.querySelectorAll("#probe-rows .probe-row");
     rows.forEach((r) => {
-      r.querySelector(".pr-remove").classList.toggle("hidden", rows.length <= 1 || Boolean(editingMonitorId));
+      const isOriginalEditRow = Boolean(editingMonitorId && r.dataset.monitorId);
+      r.querySelector(".pr-remove").classList.toggle("hidden", rows.length <= 1 || isOriginalEditRow);
     });
+    const submitBtn = $("#monitor-submit-btn");
+    if (submitBtn && editingMonitorId) {
+      const newCount = [...rows].filter((r) => !r.dataset.monitorId).length;
+      submitBtn.textContent = newCount > 0 ? `Save & Create ${newCount} Probe${newCount > 1 ? "s" : ""}` : "Save Changes";
+    }
   }
 
   $("#btn-add-probe-row").addEventListener("click", () => addProbeRow());
@@ -1258,7 +1453,7 @@
     const form = $("#monitor-form");
     form.reset();
     $("#probe-rows").innerHTML = "";
-    $("#btn-add-probe-row").classList.add("hidden");
+    $("#btn-add-probe-row").classList.remove("hidden");
     $("#monitor-modal-title").textContent = "Edit Monitor";
     $("#monitor-submit-btn").textContent = "Save Changes";
     $("#monitor-form-error").classList.add("hidden");
@@ -1294,63 +1489,74 @@
       return;
     }
 
-    const payloads = rows.map((row) => {
+    const protoSuffixRe = / \((?:HTTP|KEYWORD|TCP(?::\d+)?|UDP(?::\d+)?|DNS|PING|TELNET(?::\d+)?)\)$/i;
+    const items = rows.map((row) => {
       const mtype = row.querySelector(".pr-type").value;
       const portRaw = row.querySelector(".pr-port").value;
       const cfMode = row.querySelector(".pr-cf-mode").value;
       const isCustomCf = cfMode === "custom";
       const cfProfileId = cfMode.startsWith("profile:") ? Number(cfMode.slice(8)) : null;
+      const isExistingEditRow = Boolean(editingMonitorId && row.dataset.monitorId);
 
       let name = baseName;
-      if (!editingMonitorId && rows.length > 1) {
+      if (!isExistingEditRow && rows.length > 1) {
         const suffix =
           (mtype === "tcp" || mtype === "udp" || mtype === "telnet") && portRaw
             ? `${mtype.toUpperCase()}:${portRaw}`
             : mtype.toUpperCase();
-        name = `${baseName} (${suffix})`;
+        const nameRoot = editingMonitorId
+          ? baseName.replace(protoSuffixRe, "").trim() || baseName
+          : baseName;
+        name = `${nameRoot} (${suffix})`;
       }
 
       return {
-        name,
-        active: editingMonitorId ? editingMonitorActive : true,
-        monitor_type: mtype,
-        group_id: groupRaw ? Number(groupRaw) : null,
-        agent_id: agentRaw ? String(agentRaw) : null,
-        url: row.querySelector(".pr-url").value || null,
-        hostname: row.querySelector(".pr-hostname").value || null,
-        port: portRaw ? Number(portRaw) : null,
-        method: row.querySelector(".pr-method").value || "GET",
-        keyword: row.querySelector(".pr-keyword-val").value || null,
-        dns_record_type: row.querySelector(".pr-dns-type").value || "A",
-        dns_server: row.querySelector(".pr-dns-server").value || null,
-        expected_value: row.querySelector(".pr-expected").value || null,
-        accepted_statuscodes: row.querySelector(".pr-status").value || "200-299",
-        interval_secs: Number(fd.get("interval_secs") || 60),
-        max_retries: Number(fd.get("max_retries") || 0),
-        timeout_secs: Number(fd.get("timeout_secs") || 10),
-        ignore_tls: fd.get("ignore_tls") === "on",
-        upside_down: fd.get("upside_down") === "on",
-        cf_profile_id: cfProfileId,
-        cf_access_client_id: isCustomCf ? (row.querySelector(".pr-cf-id").value || null) : null,
-        cf_access_client_secret: isCustomCf ? (row.querySelector(".pr-cf-secret").value || null) : null,
-        clear_cf_access_auth: !isCustomCf,
+        monitorId: isExistingEditRow ? Number(row.dataset.monitorId) : null,
+        payload: {
+          name,
+          active: isExistingEditRow ? editingMonitorActive : true,
+          monitor_type: mtype,
+          group_id: groupRaw ? Number(groupRaw) : null,
+          agent_id: agentRaw ? String(agentRaw) : null,
+          url: row.querySelector(".pr-url").value || null,
+          hostname: row.querySelector(".pr-hostname").value || null,
+          port: portRaw ? Number(portRaw) : null,
+          method: row.querySelector(".pr-method").value || "GET",
+          keyword: row.querySelector(".pr-keyword-val").value || null,
+          dns_record_type: row.querySelector(".pr-dns-type").value || "A",
+          dns_server: row.querySelector(".pr-dns-server").value || null,
+          expected_value: row.querySelector(".pr-expected").value || null,
+          accepted_statuscodes: row.querySelector(".pr-status").value || "200-299",
+          interval_secs: Number(fd.get("interval_secs") || 60),
+          max_retries: Number(fd.get("max_retries") || 0),
+          timeout_secs: Number(fd.get("timeout_secs") || 10),
+          ignore_tls: fd.get("ignore_tls") === "on",
+          upside_down: fd.get("upside_down") === "on",
+          cf_profile_id: cfProfileId,
+          cf_access_client_id: isCustomCf ? (row.querySelector(".pr-cf-id").value || null) : null,
+          cf_access_client_secret: isCustomCf ? (row.querySelector(".pr-cf-secret").value || null) : null,
+          clear_cf_access_auth: !isCustomCf,
+        },
       };
     });
 
+    let anySaved = false;
     try {
-      if (editingMonitorId) {
-        await api(`/api/monitors/${editingMonitorId}`, {
-          method: "PUT",
-          body: JSON.stringify(payloads[0]),
-        });
-      } else {
-        for (const p of payloads) {
-          await api("/api/monitors", { method: "POST", body: JSON.stringify(p) });
+      for (const item of items) {
+        if (item.monitorId != null) {
+          await api(`/api/monitors/${item.monitorId}`, {
+            method: "PUT",
+            body: JSON.stringify(item.payload),
+          });
+        } else {
+          await api("/api/monitors", { method: "POST", body: JSON.stringify(item.payload) });
         }
+        anySaved = true;
       }
       $("#dialog-monitor").close();
       await loadDashboard();
     } catch (err) {
+      if (anySaved) await loadDashboard();
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
     }

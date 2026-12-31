@@ -89,20 +89,32 @@
       <article class="stat-card">
         <span class="stat-label">Total Monitors</span>
         <strong id="stat-total" class="stat-value">0</strong>
+        <span id="stat-total-sub" class="stat-sub muted">—</span>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Total Agents</span>
+        <strong id="stat-agents" class="stat-value">0</strong>
+        <span id="stat-agents-sub" class="stat-sub muted">—</span>
       </article>
       <article class="stat-card">
         <span class="stat-label">Up</span>
         <strong id="stat-up" class="stat-value text-up">0</strong>
+        <span id="stat-up-sub" class="stat-sub muted">monitors up</span>
       </article>
       <article class="stat-card">
-        <span class="stat-label">Down / Pending</span>
+        <span class="stat-label">Down / Issues</span>
         <strong id="stat-down" class="stat-value text-down">0</strong>
+        <span id="stat-down-sub" class="stat-sub muted">All healthy</span>
       </article>
       <article class="stat-card">
         <span class="stat-label">Avg Latency (24h)</span>
         <strong id="stat-ping" class="stat-value">—</strong>
       </article>
     </section>
+
+    <section id="down-details" class="down-details hidden" aria-live="polite"></section>
+
+    <div id="group-filter-bar" class="group-filter-bar hidden" role="group" aria-label="Filter by group"></div>
 
     <section class="panel">
       <div class="panel-header">
